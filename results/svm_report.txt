@@ -1,0 +1,25 @@
+Best settings: {'svm__C': 10, 'svm__gamma': 'scale', 'svm__kernel': 'rbf'}
+
+SVM evaluation (test set)
+Accuracy         : 0.9882
+Precision (macro): 0.9886
+Recall (macro)   : 0.9881
+F1-score (macro) : 0.9881
+
+Classification report:
+              precision    recall  f1-score   support
+
+         yes       1.00      1.00      1.00        22
+          no       1.00      1.00      1.00        21
+          go       1.00      0.95      0.98        21
+        stop       0.95      1.00      0.98        21
+
+    accuracy                           0.99        85
+   macro avg       0.99      0.99      0.99        85
+weighted avg       0.99      0.99      0.99        85
+
+Confusion matrix (rows = true, columns = predicted, order = ['yes', 'no', 'go', 'stop']):
+[[22  0  0  0]
+ [ 0 21  0  0]
+ [ 0  0 20  1]
+ [ 0  0  0 21]]
