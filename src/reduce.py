@@ -17,7 +17,7 @@ from sklearn.model_selection import GroupShuffleSplit, train_test_split
 from sklearn.pipeline import Pipeline
 from sklearn.preprocessing import MinMaxScaler, StandardScaler
 
-from src.features import (
+from features import (
     PRESETS,
     PROCESSED_DIR,
     extract_feature_table,

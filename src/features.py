@@ -7,7 +7,7 @@ import librosa
 import numpy as np
 import pandas as pd
 
-from src.preprocess import preprocess_audio, RAW_DIR, LABELS
+from preprocess import preprocess_audio, RAW_DIR, LABELS
 
 
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
