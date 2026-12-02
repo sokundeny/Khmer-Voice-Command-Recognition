@@ -1,4 +1,4 @@
-"""Compare SVM, QSVC and VQC with leave-one-speaker-out testing.
+"""Compare SVM and VQC with leave-one-speaker-out testing.
 
 Every model is trained once per speaker with that speaker held out, and
 tested on them. Every model gets the same features and the same splits.
@@ -37,9 +37,6 @@ REPORT_PATH = PROJECT_ROOT / "results" / "comparison.txt"
 
 # Settings chosen with leave-one-speaker-out experiments (see report notes).
 SVM_LDA = dict(kernel="rbf", gamma=0.1, C=10)
-QSVC_ANGLE_MAX = np.pi / 4
-QSVC_FM_REPS = 2
-QSVC_C = 10
 VQC_ANSATZ_REPS = 5
 VQC_MAXITER = 1000
 
@@ -60,21 +57,6 @@ def run_svm_lda(X_train, y_train):
         ("svm", SVC(**SVM_LDA)),
     ])
     return model.fit(X_train, y_train).predict
-
-
-def run_qsvc(X_train, y_train):
-    """SVM with a quantum kernel: similarity = overlap of quantum states."""
-    from qiskit.circuit.library import z_feature_map
-    from qiskit_machine_learning.algorithms import QSVC
-    from qiskit_machine_learning.kernels import FidelityStatevectorKernel
-
-    reducer = make_reducer(DEFAULT_COMPONENTS, "lda", angle_max=QSVC_ANGLE_MAX)
-    Z_train = reducer.fit_transform(X_train, y_train)
-    kernel = FidelityStatevectorKernel(
-        feature_map=z_feature_map(DEFAULT_COMPONENTS, reps=QSVC_FM_REPS)
-    )
-    model = QSVC(quantum_kernel=kernel, C=QSVC_C).fit(Z_train, y_train)
-    return lambda X: model.predict(reducer.transform(X))
 
 
 def run_vqc(X_train, y_train, seed=0):
@@ -120,7 +102,6 @@ def evaluate_speaker(df, names, speaker, models):
     runners = {
         "SVM (all features)": lambda: run_svm_full(X_train, y_train, groups[~test]),
         "SVM (3 LDA inputs)": lambda: run_svm_lda(X_train, y_train),
-        "QSVC (3 qubits)": lambda: run_qsvc(X_train, y_train),
         "VQC (3 qubits)": lambda: run_vqc(X_train, y_train),
     }
 
@@ -176,7 +157,6 @@ def format_report(results, models, preset, n_features):
         "Settings:",
         f"  SVM (all features): StandardScaler + SVC, tuned by speaker-grouped CV",
         f"  SVM (3 LDA inputs): SVC {SVM_LDA}",
-        f"  QSVC: ZFeatureMap(reps={QSVC_FM_REPS}), angles in [0, pi/4], C={QSVC_C}, statevector kernel",
         f"  VQC: Ry encoding + RealAmplitudes(reps={VQC_ANSATZ_REPS}), COBYLA(maxiter={VQC_MAXITER}), statevector",
         "",
         "Notes:",
@@ -189,7 +169,7 @@ def format_report(results, models, preset, n_features):
 
 
 def main():
-    all_models = ["SVM (all features)", "SVM (3 LDA inputs)", "QSVC (3 qubits)", "VQC (3 qubits)"]
+    all_models = ["SVM (all features)", "SVM (3 LDA inputs)", "VQC (3 qubits)"]
     parser = argparse.ArgumentParser(description="Leave-one-speaker-out model comparison.")
     parser.add_argument("--preset", choices=sorted(PRESETS), default=DEFAULT_PRESET)
     parser.add_argument("--skip-vqc", action="store_true", help="Skip the slow VQC (minutes per speaker).")

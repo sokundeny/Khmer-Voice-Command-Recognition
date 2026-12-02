@@ -48,7 +48,7 @@ class FeatureConfig:
 # segments4: the same, computed separately for 4 time segments
 #            = 13 x 2 x 4 = 104 features (tested improvement).
 # deltas:    baseline + mean and std of the 13 MFCC deltas
-#            = 13 x 4 = 52 features (best for the quantum models).
+#            = 13 x 4 = 52 features (best for the VQC).
 PRESETS = {
     "baseline": FeatureConfig(),
     "segments4": FeatureConfig(n_segments=4),

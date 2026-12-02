@@ -5,21 +5,18 @@ Model                    speaker_001   speaker_003   speaker_004      Mean
 (test recordings)                400            25            50
 SVM (all features)            0.6525        0.7600        0.6800    0.6975
 SVM (3 LDA inputs)            0.6850        0.8800        0.8000    0.7883
-QSVC (3 qubits)               0.6800        0.8000        0.8000    0.7600
 VQC (3 qubits)                0.6925        0.8400        0.6000    0.7108
 
 Time (mean over held-out speakers; simulated on CPU, one process per speaker):
 Model                    Train (s)    Inference (ms/recording)
 SVM (all features)             0.1                       0.007
 SVM (3 LDA inputs)             0.0                       0.010
-QSVC (3 qubits)                0.8                       2.379
 VQC (3 qubits)               212.5                       1.527
   Inference time excludes audio loading and MFCC extraction (same for all models).
 
 Settings:
   SVM (all features): StandardScaler + SVC, tuned by speaker-grouped CV
   SVM (3 LDA inputs): SVC {'kernel': 'rbf', 'gamma': 0.1, 'C': 10}
-  QSVC: ZFeatureMap(reps=2), angles in [0, pi/4], C=10, statevector kernel
   VQC: Ry encoding + RealAmplitudes(reps=5), COBYLA(maxiter=1000), statevector
 
 Notes:

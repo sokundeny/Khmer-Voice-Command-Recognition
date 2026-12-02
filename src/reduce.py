@@ -1,6 +1,6 @@
 """
-Reduce MFCC features to 4 values for the SVM and quantum models:
-StandardScaler -> PCA (4) -> rescale to [0, pi] (angles for Ry gates).
+Reduce MFCC features to a few values for the SVM and the VQC:
+StandardScaler -> LDA (default, 3) or PCA -> rescale to [0, pi] (angles for Ry gates).
 
 Run: uv run python -m src.reduce
 """
@@ -259,7 +259,7 @@ def load_reduced_features(
 
 def main():
     parser = argparse.ArgumentParser(
-        description="Fit PCA reduction for the SVM and quantum models."
+        description="Fit LDA or PCA reduction for the SVM and the VQC."
     )
     parser.add_argument(
         "--preset",

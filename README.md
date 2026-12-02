@@ -2,7 +2,7 @@
 
 A Khmer-language voice command classification project comparing **classical machine learning** and **quantum machine learning** approaches.
 
-The project aims to recognize four basic Khmer voice commands using audio feature extraction and three classification models: **SVM, QSVC, and VQC**.
+The project aims to recognize four basic Khmer voice commands using audio feature extraction and two classification models: a classical **SVM** and a quantum **VQC**.
 
 ## 1. Project Overview
 
@@ -24,8 +24,8 @@ There are **four classification classes** and **five spoken words**, since both 
 - Build a Khmer voice command dataset with recordings from multiple speakers.
 - Preprocess audio and extract Mel-Frequency Cepstral Coefficients (MFCCs).
 - Train a classical Support Vector Machine (SVM) baseline.
-- Implement Quantum Support Vector Classifier (QSVC) and Variational Quantum Classifier (VQC).
-- Compare classification performance and robustness across the three models.
+- Implement a Variational Quantum Classifier (VQC).
+- Compare classification performance and robustness of the two models.
 
 ## 2. Project Structure
 
@@ -42,7 +42,7 @@ khmer-voice-recognition/
 │   ├── reduce.py               # LDA (default) or PCA reduction to qubit-sized features
 │   ├── train_svm.py            # Classical SVM baseline
 │   ├── train_vqc.py            # Variational Quantum Classifier
-│   └── compare.py              # Leave-one-speaker-out SVM vs QSVC vs VQC
+│   └── compare.py              # Leave-one-speaker-out SVM vs VQC
 ├── notebooks/
 │   └── exploration.ipynb       # Exploratory data analysis
 ├── models/                     # Saved trained models
@@ -213,8 +213,7 @@ Dimensionality reduction
           +-------------------+
           |                   |
           v                   v
-     Classical SVM       Quantum models
-                          QSVC, VQC
+     Classical SVM       Quantum VQC
           |                   |
           +---------+---------+
                     |
@@ -264,7 +263,7 @@ uv run python -m src.features --preset segments4     # -> mfcc_features_segments
 
 ### Dimensionality Reduction
 
-The quantum models take one feature per qubit, so features are reduced before training (`src/reduce.py`):
+The VQC takes one feature per qubit, so features are reduced before training (`src/reduce.py`):
 
 ```text
 MFCC features (deltas, 52) -> per-speaker normalization -> shrinkage LDA (3) -> rescale to [0, pi]
@@ -318,10 +317,6 @@ All models should use the split from `load_reduced_features()` so results are co
 uv run python -m src.train_svm --test-speaker speaker_004
 ```
 
-### Quantum Support Vector Classifier (QSVC)
-
-QSVC uses a `ZFeatureMap` quantum kernel on the 3 LDA features. It is currently run from `src/compare.py`.
-
 ### Variational Quantum Classifier (VQC)
 
 `src/train_vqc.py` trains a 3-qubit circuit: `Ry(x)` angle encoding + `RealAmplitudes(reps=5)`, optimized with COBYLA (1000 iterations) on a statevector simulator. It also reports accuracy on a noisy simulator, with and without readout error mitigation.
@@ -332,11 +327,11 @@ uv run python -m src.train_vqc
 
 ### Comparing all models
 
-`src/compare.py` trains every model once per speaker, holding that speaker out, and writes `results/comparison.txt`. The `SVM (3 LDA inputs)` row gets exactly the same 3 inputs as QSVC and VQC.
+`src/compare.py` trains every model once per speaker, holding that speaker out, and writes `results/comparison.txt`. The `SVM (3 LDA inputs)` row gets exactly the same 3 inputs as the VQC.
 
 ```bash
 uv run python -m src.compare             # takes several minutes because of the VQC
-uv run python -m src.compare --skip-vqc  # classical + QSVC only
+uv run python -m src.compare --skip-vqc  # SVMs only
 ```
 
 ## 9. Evaluation
@@ -361,7 +356,7 @@ Test speaker `speaker_004` (50 recordings), trained on the other 3 speakers (`re
 | SVM | 26 baseline features | 0.62 |
 | VQC (3 qubits) | 3 LDA features | 0.60 (0.60 on the noisy simulator) |
 
-Leave-one-speaker-out comparison from the earlier 3-speaker dataset (`results/comparison.txt`, not yet rerun with `speaker_006`): SVM (3 LDA inputs) 0.79, QSVC 0.76, VQC 0.71, SVM (all features) 0.70.
+Leave-one-speaker-out comparison from the earlier 3-speaker dataset (`results/comparison.txt`, not yet rerun with `speaker_006`): SVM (3 LDA inputs) 0.79, VQC 0.71, SVM (all features) 0.70.
 
 ## 10. Development Commands
 
