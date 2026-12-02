@@ -1,0 +1,49 @@
+Model: svm_pca4
+Best settings: {'svm__C': 10, 'svm__gamma': 'scale', 'svm__kernel': 'rbf'}
+
+Seen-speaker test (stratified 80/20 split)
+Accuracy         : 0.9474
+Precision (macro): 0.9507
+Recall (macro)   : 0.9482
+F1-score (macro) : 0.9472
+
+              precision    recall  f1-score   support
+
+         yes       0.96      0.92      0.94        26
+          no       0.96      1.00      0.98        23
+          go       1.00      0.87      0.93        23
+        stop       0.88      1.00      0.94        23
+
+    accuracy                           0.95        95
+   macro avg       0.95      0.95      0.95        95
+weighted avg       0.95      0.95      0.95        95
+
+Confusion matrix (rows = true, columns = predicted, order = ['yes', 'no', 'go', 'stop']):
+[[24  1  0  1]
+ [ 0 23  0  0]
+ [ 1  0 20  2]
+ [ 0  0  0 23]]
+
+Unseen-speaker test (leave-one-speaker-out):
+  speaker_001: accuracy 0.432, macro F1 0.358 (400 clips)
+  speaker_003: accuracy 0.560, macro F1 0.572 (25 clips)
+  speaker_004: accuracy 0.520, macro F1 0.379 (50 clips)
+  Average over speakers: accuracy 0.504, macro F1 0.436
+  All clips pooled: accuracy 0.448
+
+Pooled confusion matrix (rows = true, columns = predicted, order = ['yes', 'no', 'go', 'stop']):
+[[ 35   3  89   3]
+ [  9  72  27   7]
+ [  6   0 104   5]
+ [ 17   2  94   2]]
+
+Overfitting check (macro F1):
+  Train 0.979 | Seen-speaker test 0.947 | Unseen speakers 0.436
+  [WARNING] Unseen speakers score much lower: the model overfits voices.
+
+PCA features (top 3 original features of each):
+  PC1: keeps 22.4% of the variance | mfcc_0_std (+0.31), mfcc_4_mean (-0.30), mfcc_6_std (+0.30)
+  PC2: keeps 16.2% of the variance | mfcc_0_mean (+0.37), mfcc_7_mean (-0.35), mfcc_9_std (-0.33)
+  PC3: keeps 13.3% of the variance | mfcc_3_mean (+0.40), mfcc_2_mean (+0.36), mfcc_3_std (+0.33)
+  PC4: keeps 9.4% of the variance | mfcc_12_mean (+0.50), mfcc_5_mean (+0.41), mfcc_8_std (-0.32)
+  Total variance kept: 61.4%
