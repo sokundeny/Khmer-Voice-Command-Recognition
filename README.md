@@ -33,20 +33,18 @@ There are **four classification classes** and **five spoken words**, since both 
 khmer-voice-recognition/
 ├── data/
 │   ├── raw/                    # Downloaded Hugging Face dataset
-│   └── processed/              # Extracted features (planned)
+│   └── processed/              # Extracted and reduced features
 ├── scripts/
 │   └── download_dataset.py
 ├── src/
-│   ├── __init__.py
 │   ├── preprocess.py
-│   ├── features.py
-│   ├── reduce.py               # PCA reduction to qubit-sized features
-│   ├── train_svm.py            # Planned
-│   ├── train_qsvc.py           # Planned
-│   ├── train_vqc.py            # Planned
-│   └── evaluate.py             # Planned
+│   ├── features.py             # MFCC features + per-speaker normalization
+│   ├── reduce.py               # LDA (default) or PCA reduction to qubit-sized features
+│   ├── train_svm.py            # Classical SVM baseline
+│   ├── train_vqc.py            # Variational Quantum Classifier
+│   └── compare.py              # Leave-one-speaker-out SVM vs QSVC vs VQC
 ├── notebooks/
-│   └── exploration.ipynb       # Planned
+│   └── exploration.ipynb       # Exploratory data analysis
 ├── models/                     # Saved trained models
 ├── results/                    # Evaluation outputs
 ├── pyproject.toml
@@ -192,7 +190,7 @@ For detailed instructions, see the Hugging Face dataset README.
 
 ## 7. Machine Learning Pipeline
 
-The planned processing pipeline is:
+The processing pipeline is:
 
 ```text
 Raw Khmer WAV recordings
@@ -203,13 +201,14 @@ Audio preprocessing
           |
           v
 MFCC feature extraction
+(+ per-speaker normalization)
           |
           v
 Speaker-independent dataset splitting
           |
           v
 Dimensionality reduction
-(PCA -> 4 features, rescaled to [0, pi])
+(LDA -> 3 features, rescaled to [0, pi])
           |
           +-------------------+
           |                   |
@@ -244,14 +243,17 @@ Base MFCC settings:
 | Hop length | 160 samples (10 ms) |
 | Summary statistics | Mean and standard deviation |
 
-Each MFCC matrix (13 coefficients × N frames) is summarized into a fixed-length vector. There are two feature sets:
+Each MFCC matrix (13 coefficients × N frames) is summarized into a fixed-length vector. There are three feature sets:
 
 | Preset | Description | Features |
 |---|---|---|
-| `baseline` (default) | Mean and std of 13 MFCCs over the whole recording | 13 × 2 = 26 |
-| `segments4` | The same, computed separately for 4 equal time segments of the word | 13 × 2 × 4 = 104 |
+| `baseline` | Mean and std of 13 MFCCs over the whole recording (default for `train_svm.py`) | 13 × 2 = 26 |
+| `deltas` | `baseline` plus mean and std of the MFCC deltas (default for `reduce.py` / VQC) | 13 × 4 = 52 |
+| `segments4` | `baseline` computed separately for 4 equal time segments of the word | 13 × 2 × 4 = 104 |
 
-Averaging over the whole recording loses the order of the sounds in a word. `segments4` keeps it by summarizing each quarter of the word separately. It is included as an optional alternative; the proposed pipeline uses `baseline`.
+Averaging over the whole recording loses the order of the sounds in a word. `deltas` and `segments4` keep some of it.
+
+Features are then **normalized per speaker** (`features.normalize_by_speaker`): each speaker's features are centered and scaled using that speaker's own recordings. This removes much of the difference between voices and microphones, and is the main reason the models work on unseen speakers.
 
 Extract a feature set to `data/processed/`:
 
@@ -265,20 +267,21 @@ uv run python -m src.features --preset segments4     # -> mfcc_features_segments
 The quantum models take one feature per qubit, so features are reduced before training (`src/reduce.py`):
 
 ```text
-MFCC features (baseline, 26) -> StandardScaler -> PCA (4) -> rescale to [0, pi]
+MFCC features (deltas, 52) -> per-speaker normalization -> shrinkage LDA (3) -> rescale to [0, pi]
 ```
 
-The final rescaling turns each value into a rotation angle for `Ry(x)` angle encoding. The SVM uses the same 4 values so all models are compared on identical inputs.
+LDA is the default because it keeps the directions that separate the four classes; PCA keeps the directions with the most variance, which mostly reflect speaker differences. With PCA-4 the VQC reached only 42% on an unseen speaker, against 72% with LDA-3. The final rescaling turns each value into a rotation angle for `Ry(x)` angle encoding.
 
 ```bash
-uv run python -m src.reduce                         # baseline, 4 components
-uv run python -m src.reduce --preset segments4      # use the 104 segment features instead
+uv run python -m src.reduce                                  # deltas, LDA, 3 components
+uv run python -m src.reduce --test-speaker speaker_004       # choose the held-out speaker
+uv run python -m src.reduce --method pca --components 4      # PCA instead of LDA
 ```
 
 This creates:
 
 - `models/reducer.joblib`: the fitted transform and the feature settings it expects.
-- `data/processed/features_pca4.csv`: reduced features with a `split` column (`train` / `test`).
+- `data/processed/features_lda3.csv`: reduced features with a `split` column (`train` / `test`).
 
 The transform is fitted on the training recordings only. In training scripts:
 
@@ -294,7 +297,7 @@ For a single recording (for example in the web app, or to measure inference time
 from src.reduce import load_reducer, transform_audio
 
 reducer = load_reducer()
-x = transform_audio("recording.wav", reducer)  # 4 angles in [0, pi]
+x = transform_audio("recording.wav", reducer)  # 3 angles in [0, pi]
 ```
 
 The first call takes a few seconds while librosa compiles; later calls take about 10 ms. Run one call to warm up before measuring inference time.
@@ -309,19 +312,36 @@ All models should use the split from `load_reduced_features()` so results are co
 
 ### Support Vector Machine (SVM)
 
-The classical baseline will use scikit-learn's SVM implementation with the reduced MFCC features.
+`src/train_svm.py` trains a scikit-learn SVM on all MFCC features (no reduction), tuned with speaker-grouped cross-validation, and reports leave-one-speaker-out accuracy.
+
+```bash
+uv run python -m src.train_svm --test-speaker speaker_004
+```
 
 ### Quantum Support Vector Classifier (QSVC)
 
-QSVC will use a quantum kernel computed from the reduced features.
+QSVC uses a `ZFeatureMap` quantum kernel on the 3 LDA features. It is currently run from `src/compare.py`.
 
 ### Variational Quantum Classifier (VQC)
 
-VQC will use a parameterized quantum circuit optimized for the four-class classification task.
+`src/train_vqc.py` trains a 3-qubit circuit: `Ry(x)` angle encoding + `RealAmplitudes(reps=5)`, optimized with COBYLA (1000 iterations) on a statevector simulator. It also reports accuracy on a noisy simulator, with and without readout error mitigation.
+
+```bash
+uv run python -m src.train_vqc
+```
+
+### Comparing all models
+
+`src/compare.py` trains every model once per speaker, holding that speaker out, and writes `results/comparison.txt`. The `SVM (3 LDA inputs)` row gets exactly the same 3 inputs as QSVC and VQC.
+
+```bash
+uv run python -m src.compare             # takes several minutes because of the VQC
+uv run python -m src.compare --skip-vqc  # classical + QSVC only
+```
 
 ## 9. Evaluation
 
-Models will be compared using:
+Models are compared using:
 
 - Accuracy
 - Precision
@@ -330,7 +350,18 @@ Models will be compared using:
 - Confusion matrix
 - Performance under background noise
 
-Experiments will use consistent data splits to support fair comparisons.
+Experiments use consistent data splits to support fair comparisons.
+
+### Current results
+
+Test speaker `speaker_004` (50 recordings), trained on the other 3 speakers (`results/svm_report.txt`, `results/vqc_report_lda3.txt`):
+
+| Model | Inputs | Test accuracy |
+|---|---|---|
+| SVM | 26 baseline features | 0.62 |
+| VQC (3 qubits) | 3 LDA features | 0.60 (0.60 on the noisy simulator) |
+
+Leave-one-speaker-out comparison from the earlier 3-speaker dataset (`results/comparison.txt`, not yet rerun with `speaker_006`): SVM (3 LDA inputs) 0.79, QSVC 0.76, VQC 0.71, SVM (all features) 0.70.
 
 ## 10. Development Commands
 
