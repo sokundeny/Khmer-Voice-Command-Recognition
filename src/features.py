@@ -26,6 +26,8 @@ class FeatureConfig:
     n_segments   Split each recording into this many equal time segments
                  and summarize each one separately, so the features keep
                  the order of sounds in the word. 1 = whole recording.
+    deltas       Also add mean and std of the MFCC deltas (how each
+                 coefficient changes from frame to frame).
     """
 
     n_mfcc:     int = 13
@@ -33,6 +35,7 @@ class FeatureConfig:
     n_fft:      int = 400
     hop_length: int = 160
     n_segments: int = 1
+    deltas:     bool = False
 
     def __post_init__(self):
         if self.n_segments < 1:
@@ -44,9 +47,12 @@ class FeatureConfig:
 #            = 13 x 2 = 26 features (the proposed pipeline).
 # segments4: the same, computed separately for 4 time segments
 #            = 13 x 2 x 4 = 104 features (tested improvement).
+# deltas:    baseline + mean and std of the 13 MFCC deltas
+#            = 13 x 4 = 52 features (best for the quantum models).
 PRESETS = {
     "baseline": FeatureConfig(),
     "segments4": FeatureConfig(n_segments=4),
+    "deltas": FeatureConfig(deltas=True),
 }
 
 
@@ -67,6 +73,11 @@ def feature_names(config: FeatureConfig = FeatureConfig()) -> list[str]:
             names.append(f"{prefix}mfcc_{coefficient}_mean")
             names.append(f"{prefix}mfcc_{coefficient}_std")
 
+        if config.deltas:
+            for coefficient in range(config.n_mfcc):
+                names.append(f"{prefix}delta_{coefficient}_mean")
+                names.append(f"{prefix}delta_{coefficient}_std")
+
     return names
 
 
@@ -80,7 +91,9 @@ def compute_features(
     """
 
     # Pad very short audio so there is at least one frame per segment.
-    min_length = config.n_fft + config.hop_length * (config.n_segments - 1)
+    # Deltas need at least 3 frames.
+    min_frames = max(config.n_segments, 3 if config.deltas else 1)
+    min_length = config.n_fft + config.hop_length * (min_frames - 1)
     if len(audio) < min_length:
         audio = np.pad(audio, (0, min_length - len(audio)))
 
@@ -99,18 +112,25 @@ def compute_features(
     frames = mfcc.shape[1]
     boundaries = np.linspace(0, frames, config.n_segments + 1).astype(int)
 
+    matrices = [mfcc]
+    if config.deltas:
+        # Frame-to-frame change of each coefficient (width 3 works even
+        # for very short recordings).
+        matrices.append(librosa.feature.delta(mfcc, width=3))
+
     parts = []
     for start, end in zip(boundaries[:-1], boundaries[1:]):
-        segment = mfcc[:, start:end]
+        for matrix in matrices:
+            segment = matrix[:, start:end]
 
-        # Mean and std of each coefficient over the segment's frames,
-        # paired per coefficient to match feature_names():
-        # [mean_0, std_0, mean_1, std_1, ...]
-        summary = np.stack(
-            [segment.mean(axis=1), segment.std(axis=1)],
-            axis=1,
-        )
-        parts.append(summary.ravel())
+            # Mean and std of each coefficient over the segment's frames,
+            # paired per coefficient to match feature_names():
+            # [mean_0, std_0, mean_1, std_1, ...]
+            summary = np.stack(
+                [segment.mean(axis=1), segment.std(axis=1)],
+                axis=1,
+            )
+            parts.append(summary.ravel())
 
     return np.concatenate(parts).astype(np.float32)
 
@@ -203,6 +223,28 @@ def extract_feature_table(
         raise RuntimeError("No valid recordings found.")
 
     return pd.DataFrame(records)
+
+
+def normalize_by_speaker(
+    df: pd.DataFrame,
+    names: list[str],
+) -> pd.DataFrame:
+    """
+    Standardize every feature within each speaker (z-score per speaker).
+
+    This removes differences in voice, microphone and loudness between
+    speakers, which is the main reason accuracy drops on a new speaker.
+    Only the speaker's own recordings are used, never the labels, so it
+    is also valid for a test speaker. In a real app the new speaker
+    records a few calibration words first to get their mean and std.
+    """
+
+    out = df.copy()
+    grouped = out.groupby("speaker_id")[names]
+    mean = grouped.transform("mean")
+    std = grouped.transform("std", ddof=0).replace(0, 1).fillna(1)
+    out[names] = (out[names] - mean) / std
+    return out
 
 
 def build_feature_dataset(

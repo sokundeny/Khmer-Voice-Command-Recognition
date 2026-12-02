@@ -35,12 +35,16 @@ if str(SRC_DIR) not in sys.path:
     sys.path.insert(0, str(SRC_DIR))
 
 from src.preprocess import LABELS  # noqa: E402
-from src.reduce import DEFAULT_COMPONENTS, load_reduced_features  # noqa: E402
+from src.reduce import DEFAULT_COMPONENTS, DEFAULT_METHOD, METHODS, load_reduced_features  # noqa: E402
 
-MODEL_PATH = PROJECT_ROOT / "models" / "vqc_model.joblib"
-REPORT_PATH = PROJECT_ROOT / "results" / "vqc_report.txt"
-PLOT_PATH = PROJECT_ROOT / "results" / "vqc_results.png"
-QASM_PATH = PROJECT_ROOT / "results" / "vqc_circuit.qasm"
+def output_paths(tag: str) -> tuple[Path, Path, Path, Path]:
+    """Model, report, plot and QASM paths for one setup, e.g. tag = 'pca4'."""
+    return (
+        PROJECT_ROOT / "models" / f"vqc_model_{tag}.joblib",
+        PROJECT_ROOT / "results" / f"vqc_report_{tag}.txt",
+        PROJECT_ROOT / "results" / f"vqc_results_{tag}.png",
+        PROJECT_ROOT / "results" / f"vqc_circuit_{tag}.qasm",
+    )
 
 
 
@@ -132,17 +136,97 @@ def evaluate_noisy_and_mitigated(
     return accuracy_score(y_test, noisy_preds), accuracy_score(y_test, mit_preds)
 
 
+def build_feature_map(name: str, n_qubits: int, reps: int) -> QuantumCircuit:
+    """The encoding circuit used in training: ry, z or zz."""
+    if name == "ry":
+        return build_ry_feature_map(n_qubits=n_qubits, reps=reps)
+    if name == "z":
+        return z_feature_map(feature_dimension=n_qubits, reps=reps)
+    return zz_feature_map(feature_dimension=n_qubits, reps=reps)
+
+
+class TrainedVQC:
+    """
+    A saved VQC, rebuilt for prediction (no training objects needed).
+
+    Prediction uses exact statevector probabilities, i.e. the result of
+    infinitely many shots, so it is deterministic.
+    """
+
+    def __init__(self, saved: dict):
+        self.labels = saved["labels"]
+        self.n_qubits = saved["n_qubits"]
+        feature_map = build_feature_map(
+            saved.get("feature_map", "ry"), self.n_qubits, saved["fm_reps"]
+        )
+        ansatz = real_amplitudes(num_qubits=self.n_qubits, reps=saved["ansatz_reps"])
+
+        # Fix the trained weights once; only the input angles change per recording.
+        self.circuit = feature_map.compose(ansatz).assign_parameters(
+            dict(zip(ansatz.parameters, saved["weights"]))
+        )
+        self.inputs = list(feature_map.parameters)
+
+    def predict_proba(self, X: np.ndarray) -> np.ndarray:
+        """Class probabilities, shape (n_recordings, n_classes)."""
+        from qiskit.quantum_info import Statevector
+
+        n_classes = len(self.labels)
+        out = np.zeros((len(X), n_classes))
+        for row, angles in enumerate(np.atleast_2d(X)):
+            bound = self.circuit.assign_parameters(dict(zip(self.inputs, angles)))
+            probs = Statevector(bound).probabilities()
+            # Same rule as training: bitstring index % n_classes -> class.
+            for index, p in enumerate(probs):
+                out[row, index % n_classes] += p
+        return out
+
+    def predict(self, X: np.ndarray) -> np.ndarray:
+        """Predicted labels ('yes', 'no', 'go', 'stop')."""
+        return np.array(self.labels)[self.predict_proba(X).argmax(axis=1)]
+
+
+def load_vqc(tag: str = f"{DEFAULT_METHOD}{DEFAULT_COMPONENTS}") -> TrainedVQC:
+    """Load a VQC saved by main(), e.g. tag='lda3' -> models/vqc_model_lda3.joblib."""
+    model_path = output_paths(tag)[0]
+    if not model_path.is_file():
+        raise FileNotFoundError(f"No model at {model_path}. Run: uv run python -m src.train_vqc")
+    return TrainedVQC(joblib.load(model_path))
+
+
+def predict_file(
+    file_path: str | Path,
+    calibration_files: list[str | Path],
+    tag: str = f"{DEFAULT_METHOD}{DEFAULT_COMPONENTS}",
+) -> str:
+    """
+    Classify one WAV file with the saved reducer + VQC.
+
+    calibration_files: a few recordings of the same speaker, ideally each
+    command about 3 times, used for speaker normalization.
+    """
+    from src.reduce import load_reducer, speaker_stats_from_files, transform_audio
+
+    reducer = load_reducer()
+    stats = speaker_stats_from_files(calibration_files, reducer)
+    angles = transform_audio(file_path, reducer, speaker_stats=stats)
+    return str(load_vqc(tag).predict(angles.reshape(1, -1))[0])
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description="Train VQC on reduced PCA features.")
-    parser.add_argument("--components", type=int, default=DEFAULT_COMPONENTS, help="Number of PCA features / qubits")
-    parser.add_argument("--maxiter", type=int, default=250, help="COBYLA max iterations (default: 250)")
+    parser.add_argument("--components", type=int, default=DEFAULT_COMPONENTS, help="Number of reduced features / qubits")
+    parser.add_argument("--method", choices=METHODS, default=DEFAULT_METHOD, help=f"Feature reduction used in src.reduce (default: {DEFAULT_METHOD})")
+    parser.add_argument("--maxiter", type=int, default=1000, help="COBYLA max iterations (default: 1000)")
     parser.add_argument("--fm-reps", type=int, default=1, help="ZZFeatureMap repetitions (default: 1)")
     parser.add_argument("--feature-map", choices=["ry", "z", "zz"], default="ry", help="Feature map type (default: ry)")
-    parser.add_argument("--ansatz-reps", type=int, default=3, help="RealAmplitudes repetitions (default: 3)")
+    parser.add_argument("--ansatz-reps", type=int, default=5, help="RealAmplitudes repetitions (default: 5)")
     parser.add_argument("--no-noise", action="store_true", help="Skip noisy Aer + readout mitigation evaluation")
     args = parser.parse_args()
 
-    X_train, X_test, y_train_str, y_test_str = load_reduced_features(n_components=args.components)
+    X_train, X_test, y_train_str, y_test_str = load_reduced_features(n_components=args.components, method=args.method)
+    tag = f"{args.method}{args.components}"
+    MODEL_PATH, REPORT_PATH, PLOT_PATH, QASM_PATH = output_paths(tag)
     labels = list(LABELS)
     label_to_idx = {lbl: idx for idx, lbl in enumerate(labels)}
     y_train = np.array([label_to_idx[lbl] for lbl in y_train_str])
@@ -150,7 +234,7 @@ def main() -> None:
 
     n_qubits = X_train.shape[1]
     n_classes = len(labels)
-    print(f"Loaded PCA-{n_qubits} features: {len(X_train)} train / {len(X_test)} test")
+    print(f"Loaded {args.method.upper()}-{n_qubits} features: {len(X_train)} train / {len(X_test)} test")
     print(f"Classes: {labels}")
 
     if args.feature_map == "ry":
@@ -234,8 +318,10 @@ def main() -> None:
             "weights": vqc.weights,
             "labels": labels,
             "n_qubits": n_qubits,
+            "feature_map": args.feature_map,
             "fm_reps": args.fm_reps,
             "ansatz_reps": args.ansatz_reps,
+            "method": args.method,
             "loss_history": losses,
         },
         MODEL_PATH,
@@ -257,7 +343,7 @@ def main() -> None:
 
     fig, axes = plt.subplots(1, 2, figsize=(11, 4))
     axes[0].plot(losses)
-    axes[0].set_title(f"VQC Training Loss (PCA-{n_qubits})")
+    axes[0].set_title(f"VQC Training Loss ({args.method.upper()}-{n_qubits})")
     axes[0].set_xlabel("Iteration")
     axes[0].set_ylabel("Loss")
 

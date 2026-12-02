@@ -1,0 +1,28 @@
+Circuit: RYFeatureMap(reps=1) + RealAmplitudes(reps=3) + COBYLA(maxiter=500)
+
+VQC evaluation (test set)
+Train Accuracy   : 0.6353
+Accuracy         : 0.4200
+Precision (macro): 0.3607
+Recall (macro)   : 0.5250
+F1-score (macro) : 0.4027
+Noisy Aer Acc    : 0.4400
+Mitigated Acc    : 0.4400
+
+Classification report:
+              precision    recall  f1-score   support
+
+         yes       0.00      0.00      0.00        20
+          no       0.78      0.70      0.74        10
+          go       0.31      0.40      0.35        10
+        stop       0.36      1.00      0.53        10
+
+    accuracy                           0.42        50
+   macro avg       0.36      0.53      0.40        50
+weighted avg       0.29      0.42      0.32        50
+
+Confusion matrix (rows = true, columns = predicted, order = ['yes', 'no', 'go', 'stop']):
+[[ 0  2  6 12]
+ [ 0  7  3  0]
+ [ 0  0  4  6]
+ [ 0  0  0 10]]
