@@ -268,6 +268,7 @@ def main() -> None:
     parser.add_argument("--feature-map", choices=["ry", "z", "zz"], default="ry", help="Feature map type (default: ry)")
     parser.add_argument("--ansatz-reps", type=int, default=5, help="RealAmplitudes repetitions (default: 5)")
     parser.add_argument("--no-noise", action="store_true", help="Skip noisy Aer + readout mitigation evaluation")
+    parser.add_argument("--seed", type=int, default=0, help="Seed for the starting weights and the sampler (default: 0)")
     args = parser.parse_args()
 
     X_train, X_test, y_train_str, y_test_str = load_reduced_features(n_components=args.components, method=args.method)
@@ -291,7 +292,10 @@ def main() -> None:
         feature_map = zz_feature_map(feature_dimension=n_qubits, reps=args.fm_reps)
     ansatz = real_amplitudes(num_qubits=n_qubits, reps=args.ansatz_reps)
     optimizer = COBYLA(maxiter=args.maxiter)
-    sampler = StatevectorSampler()
+    # Fixed seed: the starting weights decide a lot (the same settings have
+    # scored 0.70 to 0.80 on one speaker), so runs must be repeatable.
+    sampler = StatevectorSampler(seed=args.seed)
+    initial_point = np.random.default_rng(args.seed).uniform(-np.pi, np.pi, ansatz.num_parameters)
 
     losses: list[float] = []
 
@@ -308,24 +312,41 @@ def main() -> None:
         interpret=lambda x: x % n_classes,
         output_shape=n_classes,
         callback=callback,
+        initial_point=initial_point,
     )
 
-    print(f"\nTraining VQC ({n_qubits} qubits, maxiter={args.maxiter})...")
+    print(f"\nTraining VQC ({n_qubits} qubits, maxiter={args.maxiter}, seed={args.seed})...")
     vqc.fit(X_train, y_train)
 
-    train_acc = float(vqc.score(X_train, y_train))
-    y_pred = vqc.predict(X_test)
+    saved = {
+        "weights": vqc.weights,
+        "labels": labels,
+        "n_qubits": n_qubits,
+        "feature_map": args.feature_map,
+        "fm_reps": args.fm_reps,
+        "ansatz_reps": args.ansatz_reps,
+        "method": args.method,
+        "seed": args.seed,
+        "loss_history": losses,
+    }
+    # Score with exact probabilities, as the web demo does. vqc.predict
+    # samples 1024 shots, which adds noise to the "ideal" accuracy.
+    trained = TrainedVQC(saved)
+    train_acc = float(accuracy_score(y_train, trained.predict_proba(X_train).argmax(axis=1)))
+    y_pred = trained.predict_proba(X_test).argmax(axis=1)
     test_acc = float(accuracy_score(y_test, y_pred))
+    sampled_acc = float(accuracy_score(y_test, vqc.predict(X_test)))
     prec, rec, f1, _ = precision_recall_fscore_support(y_test, y_pred, average="macro", zero_division=0)
     report = classification_report(y_test, y_pred, target_names=labels, zero_division=0)
     cm = confusion_matrix(y_test, y_pred)
 
     lines = [
-        f"Circuit: {args.feature_map.upper()}FeatureMap(reps={args.fm_reps}) + RealAmplitudes(reps={args.ansatz_reps}) + COBYLA(maxiter={args.maxiter})",
+        f"Circuit: {args.feature_map.upper()}FeatureMap(reps={args.fm_reps}) + RealAmplitudes(reps={args.ansatz_reps}) + COBYLA(maxiter={args.maxiter}), seed {args.seed}",
         "",
-        "VQC evaluation (test set)",
+        "VQC evaluation (test set; exact probabilities unless noted)",
         f"Train Accuracy   : {train_acc:.4f}",
         f"Accuracy         : {test_acc:.4f}",
+        f"Sampled Acc      : {sampled_acc:.4f}  (1024 shots, no noise)",
         f"Precision (macro): {prec:.4f}",
         f"Recall (macro)   : {rec:.4f}",
         f"F1-score (macro) : {f1:.4f}",
@@ -359,19 +380,7 @@ def main() -> None:
     print(f"Saved report to: {REPORT_PATH}")
 
     MODEL_PATH.parent.mkdir(parents=True, exist_ok=True)
-    joblib.dump(
-        {
-            "weights": vqc.weights,
-            "labels": labels,
-            "n_qubits": n_qubits,
-            "feature_map": args.feature_map,
-            "fm_reps": args.fm_reps,
-            "ansatz_reps": args.ansatz_reps,
-            "method": args.method,
-            "loss_history": losses,
-        },
-        MODEL_PATH,
-    )
+    joblib.dump(saved, MODEL_PATH)
     print(f"Saved model to:  {MODEL_PATH}")
 
     sample_bind = dict(zip(feature_map.parameters, X_test[0])) | dict(zip(ansatz.parameters, vqc.weights))

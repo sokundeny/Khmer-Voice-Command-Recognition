@@ -3,11 +3,12 @@
 Every model is trained once per speaker with that speaker held out, and
 tested on them. Every model gets the same features and the same splits.
 
-Run from project root:
+Run from project root (the VQC trains once per seed: --seeds 0 1 2):
     uv run python -m src.compare
 """
 
 import argparse
+import os
 import sys
 import time
 from pathlib import Path
@@ -86,9 +87,19 @@ def run_vqc(X_train, y_train, seed=0):
         ),
     )
     model.fit(Z_train, y_idx)
-    return lambda X: np.array(
-        [labels[int(i)] for i in np.ravel(model.predict(reducer.transform(X)))]
-    )
+
+    # Predict with exact probabilities (model.predict samples 1024 shots).
+    from train_vqc import TrainedVQC
+
+    trained = TrainedVQC({
+        "weights": model.weights,
+        "labels": labels,
+        "n_qubits": DEFAULT_COMPONENTS,
+        "feature_map": "ry",
+        "fm_reps": 1,
+        "ansatz_reps": VQC_ANSATZ_REPS,
+    })
+    return lambda X: trained.predict(reducer.transform(X))
 
 
 def uncalibrated_test(raw, names, test):
@@ -103,11 +114,15 @@ def uncalibrated_test(raw, names, test):
     return (raw.loc[test, names].to_numpy() - mean) / std
 
 
-def evaluate_speaker(df, raw, names, speaker, models):
+VQC = "VQC (3 qubits)"
+
+
+def evaluate(df, raw, names, speaker, name, seed=None):
     """
-    Train every model with one speaker held out; return accuracies with the
+    Train one model with one speaker held out; return its accuracy with the
     test speaker calibrated (own statistics) and uncalibrated.
     df is normalized per speaker; raw is the same table before that.
+    seed is the VQC's starting weights (the SVMs are deterministic).
     """
     test = (df["speaker_id"] == speaker).to_numpy()
     X, y = df[names].to_numpy(), df["label"].to_numpy()
@@ -118,95 +133,134 @@ def evaluate_speaker(df, raw, names, speaker, models):
     runners = {
         "SVM (all features)": lambda: run_svm_full(X_train, y_train, groups[~test]),
         "SVM (3 LDA inputs)": lambda: run_svm_lda(X_train, y_train),
-        "VQC (3 qubits)": lambda: run_vqc(X_train, y_train),
+        VQC: lambda: run_vqc(X_train, y_train, seed=seed),
     }
 
-    result = {"speaker": speaker, "n_test": int(test.sum())}
-    for name in models:
-        start = time.perf_counter()
-        predict = runners[name]()          # trains the model
-        train_seconds = time.perf_counter() - start
+    start = time.perf_counter()
+    predict = runners[name]()          # trains the model
+    train_seconds = time.perf_counter() - start
 
-        start = time.perf_counter()
-        predictions = predict(X_test)      # classifies every test recording
-        infer_ms = 1000 * (time.perf_counter() - start) / len(X_test)
+    start = time.perf_counter()
+    predictions = predict(X_test)      # classifies every test recording
+    infer_ms = 1000 * (time.perf_counter() - start) / len(X_test)
 
-        result[name] = accuracy_score(y_test, predictions)
-        result[f"{name} uncal"] = accuracy_score(y_test, predict(X_test_uncal))
-        result[f"{name} train_s"] = train_seconds
-        result[f"{name} infer_ms"] = infer_ms
-        print(
-            f"  {speaker}: {name:<20} acc {result[name]:.4f} "
-            f"(uncalibrated {result[f'{name} uncal']:.4f}) | "
-            f"train {train_seconds:.1f}s | inference {infer_ms:.2f} ms/recording",
-            flush=True,
-        )
+    result = {
+        "speaker": speaker,
+        "model": name,
+        "seed": seed,
+        "n_test": int(test.sum()),
+        "acc": accuracy_score(y_test, predictions),
+        "uncal": accuracy_score(y_test, predict(X_test_uncal)),
+        "train_s": train_seconds,
+        "infer_ms": infer_ms,
+    }
+    label = name if seed is None else f"{name} seed {seed}"
+    print(
+        f"  {speaker}: {label:<28} acc {result['acc']:.4f} "
+        f"(uncalibrated {result['uncal']:.4f}) | "
+        f"train {train_seconds:.1f}s | inference {infer_ms:.2f} ms/recording",
+        flush=True,
+    )
     return result
 
 
-def format_report(results, models, preset, n_features):
+def format_report(results, models, seeds, preset, n_features):
+    speakers = sorted({r["speaker"] for r in results})
+    n_test = {r["speaker"]: r["n_test"] for r in results}
+
+    def pick(model, seed, speaker, key):
+        return next(
+            r[key] for r in results
+            if r["model"] == model and r["seed"] == seed and r["speaker"] == speaker
+        )
+
+    # One row per SVM, one per VQC seed, then the VQC mean over seeds.
+    rows = [(m, None, m) for m in models if m != VQC]
+    if VQC in models:
+        rows += [(VQC, s, f"VQC seed {s}") for s in seeds]
+
     lines = [
         "Leave-one-speaker-out comparison",
         f"Features: {preset} ({n_features}), per-speaker normalization, "
         f"shrinkage LDA -> {DEFAULT_COMPONENTS} inputs for the 3-input models",
         "",
-        f"{'Model':<22}" + "".join(f"{r['speaker']:>14}" for r in results) + f"{'Mean':>10}",
-        f"{'(test recordings)':<22}" + "".join(f"{r['n_test']:>14}" for r in results),
     ]
-    def table(suffix):
-        for name in models:
-            accuracies = [r[name + suffix] for r in results]
+    header = [
+        f"{'Model':<24}" + "".join(f"{s:>14}" for s in speakers) + f"{'Mean':>10}",
+        f"{'(test recordings)':<24}" + "".join(f"{n_test[s]:>14}" for s in speakers),
+    ]
+
+    def table(key):
+        lines.extend(header)
+        for model, seed, label in rows:
+            accs = [pick(model, seed, s, key) for s in speakers]
+            lines.append(f"{label:<24}" + "".join(f"{a:>14.4f}" for a in accs) + f"{np.mean(accs):>10.4f}")
+        if VQC in models and len(seeds) > 1:
+            per_seed = np.array([[pick(VQC, seed, s, key) for s in speakers] for seed in seeds])
+            means = per_seed.mean(axis=1)     # leave-one-speaker-out mean of each seed
             lines.append(
-                f"{name:<22}" + "".join(f"{a:>14.4f}" for a in accuracies)
-                + f"{np.mean(accuracies):>10.4f}"
+                f"{f'VQC mean of {len(seeds)} seeds':<24}"
+                + "".join(f"{a:>14.4f}" for a in per_seed.mean(axis=0))
+                + f"{means.mean():>10.4f}"
+            )
+            lines.append(
+                f"{'  std over seeds':<24}"
+                + "".join(f"{a:>14.4f}" for a in per_seed.std(axis=0))
+                + f"{means.std():>10.4f}"
             )
 
-    header = lines[-2:]
-    table("")
+    table("acc")
     lines += [
         "",
         "Without calibration (test speaker normalized with the training speakers'",
         "average statistics, as for a new voice in the web demo):",
-        *header,
     ]
-    table(" uncal")
+    table("uncal")
     lines += [
         "",
-        "Time (mean over held-out speakers; simulated on CPU, one process per speaker):",
-        f"{'Model':<22}{'Train (s)':>12}{'Inference (ms/recording)':>28}",
+        "Time (mean over runs; simulated on CPU, runs in parallel):",
+        f"{'Model':<24}{'Train (s)':>12}{'Inference (ms/recording)':>28}",
     ]
-    for name in models:
+    for model in models:
+        runs = [r for r in results if r["model"] == model]
         lines.append(
-            f"{name:<22}{np.mean([r[f'{name} train_s'] for r in results]):>12.1f}"
-            f"{np.mean([r[f'{name} infer_ms'] for r in results]):>28.3f}"
+            f"{model:<24}{np.mean([r['train_s'] for r in runs]):>12.1f}"
+            f"{np.mean([r['infer_ms'] for r in runs]):>28.3f}"
         )
     lines += [
         "  Inference time excludes audio loading and MFCC extraction (same for all models).",
         "",
         "Settings:",
-        f"  SVM (all features): StandardScaler + SVC, tuned by speaker-grouped CV",
+        "  SVM (all features): StandardScaler + SVC, tuned by speaker-grouped CV",
         f"  SVM (3 LDA inputs): SVC {SVM_LDA_PARAMS}",
-        f"  VQC: Ry encoding + RealAmplitudes(reps={VQC_ANSATZ_REPS}), COBYLA(maxiter={VQC_MAXITER}), statevector",
+        f"  VQC: Ry encoding + RealAmplitudes(reps={VQC_ANSATZ_REPS}), COBYLA(maxiter={VQC_MAXITER}),",
+        f"       seeds {list(seeds)} (starting weights), scored with exact probabilities",
         "",
         "Notes:",
         "  - Each column trains on the other speakers and tests on that speaker only.",
         "  - Calibrated: the test speaker is normalized with their own mean and std",
         "    over all their recordings (no labels used).",
-        f"  - The fixed settings above were chosen by trying several options on these",
-        f"    same {len(results)} speakers, so all scores are slightly optimistic. With few test",
-        f"    recordings ({min(r['n_test'] for r in results)} for the smallest speaker), "
+        "  - VQC std over seeds: how much the result depends on the random starting",
+        "    weights. The Mean column's std is over each seed's leave-one-speaker-out mean.",
+        "  - The fixed settings above were chosen by trying several options on these",
+        f"    same speakers, so all scores are slightly optimistic. With few test",
+        f"    recordings ({min(n_test.values())} for the smallest speaker), "
         "differences of a few points are noise.",
     ]
     return "\n".join(lines) + "\n"
 
 
 def main():
-    all_models = ["SVM (all features)", "SVM (3 LDA inputs)", "VQC (3 qubits)"]
+    all_models = ["SVM (all features)", "SVM (3 LDA inputs)", VQC]
     parser = argparse.ArgumentParser(description="Leave-one-speaker-out model comparison.")
     parser.add_argument("--preset", choices=sorted(PRESETS), default=DEFAULT_PRESET)
     parser.add_argument("--skip-vqc", action="store_true", help="Skip the slow VQC (minutes per speaker).")
+    parser.add_argument(
+        "--seeds", type=int, nargs="+", default=[0, 1, 2],
+        help="VQC starting-weight seeds; the VQC is trained once per seed (default: 0 1 2).",
+    )
     args = parser.parse_args()
-    models = [m for m in all_models if not (args.skip_vqc and m.startswith("VQC"))]
+    models = [m for m in all_models if not (args.skip_vqc and m == VQC)]
 
     names = feature_names(PRESETS[args.preset])
     print(f"Extracting '{args.preset}' features ({len(names)} per recording)...")
@@ -217,12 +271,15 @@ def main():
         raise RuntimeError("Need at least 2 speakers for leave-one-speaker-out.")
     print(f"{len(df)} recordings, speakers: {speakers}\n")
 
-    # One process per held-out speaker, in parallel.
-    results = Parallel(n_jobs=len(speakers))(
-        delayed(evaluate_speaker)(df, raw, names, speaker, models) for speaker in speakers
+    # Every (speaker, model, seed) run is independent: run them in parallel,
+    # slow VQC runs first so they start right away.
+    tasks = [(s, VQC, seed) for s in speakers for seed in args.seeds] if VQC in models else []
+    tasks += [(s, m, None) for s in speakers for m in models if m != VQC]
+    results = Parallel(n_jobs=min(len(tasks), os.cpu_count() or 1))(
+        delayed(evaluate)(df, raw, names, s, m, seed) for s, m, seed in tasks
     )
 
-    report = format_report(results, models, args.preset, len(names))
+    report = format_report(results, models, args.seeds, args.preset, len(names))
     print("\n" + report)
     REPORT_PATH.parent.mkdir(parents=True, exist_ok=True)
     REPORT_PATH.write_text(report, encoding="utf-8")
