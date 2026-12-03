@@ -145,6 +145,26 @@
               </article>
             </div>
 
+            <section class="noise" aria-labelledby="noise-title">
+              <div class="noise__head">
+                <h3 id="noise-title"><span class="dot dot--vqc" aria-hidden="true"></span>Quantum model on noisy hardware</h3>
+                <p class="noise__sub" id="noise-sub"></p>
+              </div>
+              <table class="noise__table">
+                <thead>
+                  <tr>
+                    <th scope="col">Word</th>
+                    <th scope="col" class="num">Ideal<small>exact simulator</small></th>
+                    <th scope="col" class="num">Noisy<small id="noise-shots">1024 shots</small></th>
+                    <th scope="col" class="num">Mitigated<small>readout fixed</small></th>
+                  </tr>
+                </thead>
+                <tbody id="noise-body"></tbody>
+                <tfoot id="noise-answer"></tfoot>
+              </table>
+              <p class="noise__note">Noise pulls every word toward an equal 25%, so the answer gets less sure. Mitigation undoes only the measurement errors, not the gate errors.</p>
+            </section>
+
             <details class="details">
               <summary>How each model decided</summary>
               <div class="details__grid">
@@ -220,6 +240,29 @@
           <p class="table-note">Bold marks the model with more right answers for that word.</p>
         </section>
 
+        <section class="panel noise-card" aria-labelledby="noise-card-title">
+          <h2 id="noise-card-title"><span class="dot dot--vqc" aria-hidden="true"></span>Quantum model under hardware noise</h2>
+          <p class="noise-card__lead" id="noise-card-lead"></p>
+          <table class="table">
+            <thead>
+              <tr>
+                <th scope="col">How the circuit runs</th>
+                <th scope="col" class="num">Confidence<small>average, top word</small></th>
+                <th scope="col" class="num">Answers changed<small>compared with ideal</small></th>
+                <th scope="col" class="num">Right answers</th>
+                <th scope="col" class="num">Accuracy</th>
+                <th scope="col" class="num">No voice adjustment</th>
+              </tr>
+            </thead>
+            <tbody id="noise-card-body"></tbody>
+          </table>
+          <dl class="defs defs--3">
+            <div><dt>Ideal</dt><dd>Exact probabilities, as if the circuit ran on a perfect computer infinitely many times.</dd></div>
+            <div><dt>Noisy</dt><dd id="def-noisy"></dd></div>
+            <div><dt>Mitigated</dt><dd>The noisy counts, corrected for measurement errors using a calibration run (each qubit prepared as 0 and as 1).</dd></div>
+          </dl>
+        </section>
+
         <section class="panel about" aria-labelledby="about-title">
           <h2 id="about-title">About this test</h2>
           <div class="about__grid">
@@ -233,7 +276,7 @@
   </main>
 
   <footer class="foot">
-    <p>Khmer Voice Command Recognition · classical and quantum machine learning on MFCC features. Quantum circuits run on an exact simulator.</p>
+    <p>Khmer Voice Command Recognition · classical and quantum machine learning on MFCC features. Quantum circuits run on simulators: an exact one, and one with hardware-like noise.</p>
   </footer>
 
   <script src="app.js" defer></script>

@@ -58,6 +58,12 @@ def build_ry_feature_map(n_qubits: int, reps: int = 1) -> QuantumCircuit:
     return qc
 
 
+# Noise used for the "noisy simulator" results, in the report and the web demo.
+# Typical rates for today's hardware, not taken from one real device.
+NOISE_RATES = {"p_1q": 0.005, "p_2q": 0.02, "p_readout": 0.03}
+NOISY_SHOTS = 1024
+
+
 def build_noise_model(p_1q: float = 0.005, p_2q: float = 0.02, p_readout: float = 0.03) -> NoiseModel:
     """Build a realistic NISQ noise model (1Q/2Q depolarizing + readout bit-flip)."""
     noise_model = NoiseModel()
@@ -89,6 +95,70 @@ def calibrate_readout_matrix(n_qubits: int, backend: AerSimulator, shots: int = 
     return full_inv
 
 
+class NoisyRunner:
+    """
+    Run a trained VQC on a noisy simulator, with and without readout error
+    mitigation, measuring each recording `shots` times.
+
+    circuit: feature map + ansatz with the trained weights already bound;
+    inputs: its remaining parameters (the input angles).
+    seed: fixes the simulated shot noise, so the same input gives the same
+    result (None: different on every run).
+    """
+
+    def __init__(
+        self,
+        circuit: QuantumCircuit,
+        inputs: list,
+        n_classes: int,
+        noise_model: NoiseModel | None = None,
+        shots: int = NOISY_SHOTS,
+        seed: int | None = None,
+    ):
+        self.backend = AerSimulator(
+            noise_model=noise_model or build_noise_model(**NOISE_RATES),
+            seed_simulator=seed,
+        )
+        measured = circuit.copy()
+        measured.measure_all()
+        # Transpile once; only the input angles change per recording.
+        pm = generate_preset_pass_manager(optimization_level=1, backend=self.backend)
+        self.circuit = pm.run(measured)
+        self.inputs = inputs
+        self.n_classes = n_classes
+        self.n_qubits = circuit.num_qubits
+        self.shots = shots
+        self.inv_readout = calibrate_readout_matrix(self.n_qubits, self.backend, shots=2048)
+
+    def _to_classes(self, probs: np.ndarray) -> np.ndarray:
+        # Same rule as training: bitstring index % n_classes -> class.
+        out = np.zeros(self.n_classes)
+        for index, p in enumerate(probs):
+            out[index % self.n_classes] += p
+        return out
+
+    def predict_proba(self, X: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+        """Noisy and mitigated class probabilities, each (n_recordings, n_classes)."""
+        X = np.atleast_2d(X)
+        circuits = [
+            self.circuit.assign_parameters(dict(zip(self.inputs, angles))) for angles in X
+        ]
+        result = self.backend.run(circuits, shots=self.shots).result()
+
+        noisy, mitigated = [], []
+        for i in range(len(X)):
+            probs = np.zeros(2**self.n_qubits)
+            for bitstr, count in result.get_counts(i).items():
+                probs[int(bitstr.replace(" ", ""), 2)] = count / self.shots
+
+            mit = np.clip(self.inv_readout @ probs, 0.0, None)
+            if mit.sum() > 0:
+                mit /= mit.sum()
+            noisy.append(self._to_classes(probs))
+            mitigated.append(self._to_classes(mit))
+        return np.array(noisy), np.array(mitigated)
+
+
 def evaluate_noisy_and_mitigated(
     vqc: VQC,
     X_test: np.ndarray,
@@ -96,44 +166,16 @@ def evaluate_noisy_and_mitigated(
     n_qubits: int,
     n_classes: int,
     noise_model: NoiseModel,
-    shots: int = 1024,
+    shots: int = NOISY_SHOTS,
 ) -> tuple[float, float]:
     """Evaluate trained VQC under noisy AerSimulator and readout error mitigation."""
-    backend = AerSimulator(noise_model=noise_model)
-    pm = generate_preset_pass_manager(optimization_level=1, backend=backend)
-
-    base_circuit = vqc.circuit.copy()
-    base_circuit.measure_all()
-
-    inv_ro = calibrate_readout_matrix(n_qubits, backend, shots=2048)
-    weights = vqc.weights
-    feature_params = list(vqc.feature_map.parameters)
-    weight_params = list(vqc.ansatz.parameters)
-
-    noisy_preds, mit_preds = [], []
-    for sample in X_test:
-        bind_dict = dict(zip(feature_params, sample)) | dict(zip(weight_params, weights))
-        bound_qc = pm.run(base_circuit.assign_parameters(bind_dict))
-        counts = backend.run(bound_qc, shots=shots).result().get_counts()
-
-        probs = np.zeros(2**n_qubits)
-        for bitstr, cnt in counts.items():
-            probs[int(bitstr.replace(" ", ""), 2)] = cnt / shots
-
-        noisy_cls = np.zeros(n_classes)
-        for idx, p in enumerate(probs):
-            noisy_cls[idx % n_classes] += p
-        noisy_preds.append(int(np.argmax(noisy_cls)))
-
-        mit_probs = np.clip(inv_ro @ probs, 0.0, None)
-        if mit_probs.sum() > 0:
-            mit_probs /= mit_probs.sum()
-        mit_cls = np.zeros(n_classes)
-        for idx, p in enumerate(mit_probs):
-            mit_cls[idx % n_classes] += p
-        mit_preds.append(int(np.argmax(mit_cls)))
-
-    return accuracy_score(y_test, noisy_preds), accuracy_score(y_test, mit_preds)
+    circuit = vqc.circuit.assign_parameters(dict(zip(vqc.ansatz.parameters, vqc.weights)))
+    runner = NoisyRunner(circuit, list(vqc.feature_map.parameters), n_classes, noise_model, shots)
+    noisy, mitigated = runner.predict_proba(X_test)
+    return (
+        accuracy_score(y_test, noisy.argmax(axis=1)),
+        accuracy_score(y_test, mitigated.argmax(axis=1)),
+    )
 
 
 def build_feature_map(name: str, n_qubits: int, reps: int) -> QuantumCircuit:
@@ -180,6 +222,10 @@ class TrainedVQC:
             for index, p in enumerate(probs):
                 out[row, index % n_classes] += p
         return out
+
+    def noisy_runner(self, seed: int | None = None) -> "NoisyRunner":
+        """The same circuit on the noisy simulator (see NoisyRunner)."""
+        return NoisyRunner(self.circuit, self.inputs, len(self.labels), seed=seed)
 
     def predict(self, X: np.ndarray) -> np.ndarray:
         """Predicted labels ('yes', 'no', 'go', 'stop')."""
@@ -287,7 +333,7 @@ def main() -> None:
 
     if not args.no_noise:
         print("\nEvaluating under NISQ Noise (AerSimulator) + Readout Error Mitigation...")
-        noise_model = build_noise_model(p_1q=0.005, p_2q=0.02, p_readout=0.03)
+        noise_model = build_noise_model(**NOISE_RATES)
         noisy_acc, mit_acc = evaluate_noisy_and_mitigated(
             vqc, X_test, y_test, n_qubits, n_classes, noise_model
         )

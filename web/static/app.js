@@ -195,13 +195,17 @@
       clearInterval(timer);
       recBtn.setAttribute("aria-pressed", "false");
       $("#rec-name").textContent = "Record again";
+      if (state.source !== "record") return;   // stopped by switching to Upload or Sample
       try {
         await setClip(await new Blob(chunks, { type: recorder.mimeType }).arrayBuffer(), "Your recording");
         recStatus.textContent = "Got it";
-        recHint.textContent = "Press Predict, or tap the microphone to record again.";
+        recHint.textContent = "Tap the microphone to record again.";
       } catch (err) {
         micError(err.message?.startsWith("That clip") ? err.message : "Couldn't read the recording. Please try again.");
+        return;
       }
+      // Recording stopped (tapped or hit the time limit): predict right away.
+      predict();
     };
     recorder.start();
     started = performance.now();
@@ -377,6 +381,29 @@
     }));
   }
 
+  // The VQC's answer on the exact simulator, the noisy one, and with mitigation.
+  const NOISE_MODES = [["vqc", "Ideal"], ["vqc_noisy", "Noisy"], ["vqc_mitigated", "Mitigated"]];
+
+  function renderNoise(data, truth) {
+    const { labels, khmer, noise } = state.info;
+    $("#noise-shots").textContent = `${noise.shots} shots`;
+    $("#noise-sub").textContent = `Gate errors ${pct(noise.gate_1q, 1)} (1 qubit), ${pct(noise.gate_2q)} (2 qubits) · readout ${pct(noise.readout)}`;
+    $("#noise-body").replaceChildren(...labels.map((l) => {
+      const tr = document.createElement("tr");
+      tr.innerHTML = `<td><span lang="km">${esc(khmer[l])}</span>${esc(l)}</td>` + NOISE_MODES.map(([key]) => {
+        const r = data[key];
+        return `<td class="num${r.label === l ? " is-top" : ""}">${pct(r.scores[l], 1)}</td>`;
+      }).join("");
+      return tr;
+    }));
+    $("#noise-answer").innerHTML = `<tr><td>Answer</td>` + NOISE_MODES.map(([key]) => {
+      const r = data[key];
+      const mark = truth == null ? ""
+        : r.label === truth ? `<span class="pill pill--ok">✓</span>` : `<span class="pill pill--bad">✗</span>`;
+      return `<td class="num"><span lang="km">${esc(khmer[r.label])}</span>${mark}</td>`;
+    }).join("") + `</tr>`;
+  }
+
   function renderResult(data) {
     const truth = data.true_label ?? null;
     $("#result-empty").hidden = true;
@@ -385,6 +412,7 @@
     renderAnswer("vqc", data.vqc, truth);
     renderInputs(data.svm.inputs);
     renderAngles(data.vqc.angles);
+    renderNoise(data, truth);
     const { models } = state.info;
     $("#svm-count").textContent = models.svm.inputs;
     $("#svm-meta").textContent = `${models.svm.detail} · ${data.svm.inference_ms.toFixed(1)} ms. Its confidence is a relative score, not a true probability.`;
@@ -465,8 +493,40 @@
       `<b>The data.</b> Both models trained on ${train} clips from ${d.train_speakers.length} speakers, then were tested on ${d.test_speaker}'s ${d.test_recordings} clips. Holding out a whole speaker shows how they handle a new voice.${d.duplicates_removed ? ` ${d.duplicates_removed} clips that were copies of another take (only louder, quieter or noisier) were left out, so no take counts twice.` : ""}`;
     $("#about-voice").innerHTML =
       `<b>Voice adjustment.</b> Each speaker's clips are adjusted using that speaker's own average sound. Without that adjustment, accuracy on ${d.test_speaker} is ${pct(u.svm.accuracy)} for the classical model and ${pct(u.vqc.accuracy)} for the quantum one.`;
+    renderNoiseCard();
     $("#about-speed").innerHTML =
       `<b>Inputs and speed.</b> Both models read the same ${models.vqc.inputs} values, so neither gets more information: the classical one as numbers, the quantum one as ${models.vqc.inputs} qubit rotations. Both answer in about ${Math.max(c.svm.inference_ms, c.vqc.inference_ms).toFixed(1)} ms per clip, the quantum one on a simulator.`;
+  }
+
+  function renderNoiseCard() {
+    const { dataset: d, evaluation: e, noise } = state.info;
+    const c = e.calibrated, u = e.uncalibrated;
+    const drop = c.vqc.accuracy - c.vqc_noisy.accuracy;
+    const changed = c.vqc_noisy.changed_vs_ideal;
+    const sure = `It mostly makes the model less sure: average confidence falls from ${pct(c.vqc.mean_confidence)} to ${pct(c.vqc_noisy.mean_confidence)}, because noise pulls every word toward 25%. `
+      + `An answer changes only when two words were almost tied (${changed} of ${d.test_recordings} clips here)`;
+    $("#noise-card-lead").textContent =
+      `Real quantum computers make errors. The same trained circuit is run again on a simulator that adds them: `
+      + `${pct(noise.gate_1q, 1)} error per 1-qubit gate, ${pct(noise.gate_2q)} per 2-qubit gate and ${pct(noise.readout)} per measurement, `
+      + `with each clip measured ${noise.shots} times. `
+      + sure
+      + (Math.abs(drop) < 1e-9 ? `, and none of those changed a right answer into a wrong one, so accuracy stays the same.`
+        : drop > 0 ? `, which costs ${pct(drop)} of accuracy.`
+        : `; accuracy rose ${pct(-drop)}, which is chance (one clip is ${pct(1 / d.test_recordings)}).`);
+    $("#def-noisy").textContent = `The same circuit with hardware-like errors, measured ${noise.shots} times per clip; the most frequent word wins.`;
+    const best = Math.max(...NOISE_MODES.map(([k]) => c[k].accuracy));
+    $("#noise-card-body").replaceChildren(...NOISE_MODES.map(([key, name]) => {
+      const m = c[key], right = Math.round(m.accuracy * d.test_recordings);
+      const tr = document.createElement("tr");
+      tr.innerHTML = `
+        <td>${name}</td>
+        <td class="num">${pct(m.mean_confidence)}</td>
+        <td class="num">${key === "vqc" ? "—" : `${m.changed_vs_ideal}/${d.test_recordings}`}</td>
+        <td class="num">${right}/${d.test_recordings}</td>
+        <td class="num${m.accuracy === best ? " is-best" : ""}">${pct(m.accuracy)}</td>
+        <td class="num">${pct(u[key].accuracy)}</td>`;
+      return tr;
+    }));
   }
 
   // ================= boot =================

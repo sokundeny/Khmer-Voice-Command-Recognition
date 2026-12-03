@@ -13,6 +13,10 @@ we use their real statistics. For a new voice (microphone or upload) we
 have no calibration recordings, so we fall back to the average speaker:
 the mean of the training speakers' means and stds. The page reports how
 much accuracy that costs on the held-out speaker.
+
+Quantum noise: the VQC also runs on a noisy simulator (gate and readout
+errors like today's hardware, 1024 shots per clip), and again with readout
+error mitigation, so the page shows what noise does to its answers.
 """
 
 from __future__ import annotations
@@ -46,7 +50,7 @@ from features import (  # noqa: E402
 )
 from preprocess import LABELS, RAW_DIR, TRIM_TOP_DB, preprocess_audio  # noqa: E402
 from reduce import REDUCER_PATH, reduced_csv_path  # noqa: E402
-from src.train_vqc import TrainedVQC  # noqa: E402
+from src.train_vqc import NOISE_RATES, TrainedVQC  # noqa: E402
 
 MODELS_DIR = PROJECT_ROOT / "models"
 SVM_PATH = MODELS_DIR / "svm_lda3.joblib"
@@ -55,6 +59,8 @@ CACHE_PATH = MODELS_DIR / "web_feature_cache.joblib"
 
 KHMER = {"yes": "បាទ / ចាស", "no": "ទេ", "go": "ទៅ", "stop": "ឈប់"}
 ENVELOPE_POINTS = 160
+# Fixed shot noise: the same clip always gets the same noisy answer.
+NOISE_SEED = 7
 
 
 NO_SPEECH = "No speech heard. Record again and say one word: yes, no, go or stop."
@@ -118,6 +124,7 @@ class DemoService:
         self.reducer = joblib.load(REDUCER_PATH)
         self.vqc_saved = joblib.load(VQC_PATH)
         self.vqc = TrainedVQC(self.vqc_saved)
+        self.noisy = self.vqc.noisy_runner(seed=NOISE_SEED)
 
         if self.svm_saved.get("n_components") != self.reducer["n_components"]:
             raise RuntimeError("The SVM and reducer differ. Retrain: src.reduce, then src.train_svm.")
@@ -193,11 +200,19 @@ class DemoService:
         order = [list(model.classes_).index(l) for l in LABELS]
         return labels, np.array([_softmax(row[order]) for row in decision])
 
+    def _vqc_order(self) -> list[int]:
+        return [self.vqc.labels.index(l) for l in LABELS]
+
     def _vqc_scores(self, normalized: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
         angles = self._angles(normalized)
         proba = self.vqc.predict_proba(angles)
-        order = [self.vqc.labels.index(l) for l in LABELS]
-        return proba[:, order], angles
+        return proba[:, self._vqc_order()], angles
+
+    def _vqc_noisy(self, angles: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+        """Noisy and mitigated class probabilities, in LABELS order."""
+        noisy, mitigated = self.noisy.predict_proba(angles)
+        order = self._vqc_order()
+        return noisy[:, order], mitigated[:, order]
 
     def _evaluate(self) -> dict:
         test = self.table[self.table["speaker_id"] == self.test_speaker]
@@ -217,13 +232,29 @@ class DemoService:
             svm_ms = 1000 * (time.perf_counter() - start) / len(y)
 
             start = time.perf_counter()
-            vqc_proba, _ = self._vqc_scores(normalized)
+            vqc_proba, angles = self._vqc_scores(normalized)
             vqc_pred = labels[vqc_proba.argmax(axis=1)]
             vqc_ms = 1000 * (time.perf_counter() - start) / len(y)
 
+            start = time.perf_counter()
+            noisy, mitigated = self._vqc_noisy(angles)
+            noisy_ms = 1000 * (time.perf_counter() - start) / len(y)
+
+            def quantum(proba: np.ndarray, ms: float) -> dict:
+                pred = labels[proba.argmax(axis=1)]
+                return _metrics(y, pred) | {
+                    "inference_ms": ms,
+                    # Noise mostly lowers confidence; accuracy moves only
+                    # when it flips a near-tie, so report both.
+                    "mean_confidence": float(proba.max(axis=1).mean()),
+                    "changed_vs_ideal": int((pred != vqc_pred).sum()),
+                }
+
             result[mode] = {
                 "svm": _metrics(y, svm_pred) | {"inference_ms": svm_ms},
-                "vqc": _metrics(y, vqc_pred) | {"inference_ms": vqc_ms},
+                "vqc": quantum(vqc_proba, vqc_ms),
+                "vqc_noisy": quantum(noisy, noisy_ms),
+                "vqc_mitigated": quantum(mitigated, noisy_ms),
             }
         return result
 
@@ -263,6 +294,12 @@ class DemoService:
                               f" ×{self.vqc_saved['ansatz_reps']} · statevector",
                 },
             },
+            "noise": {
+                "shots": self.noisy.shots,
+                "gate_1q": NOISE_RATES["p_1q"],
+                "gate_2q": NOISE_RATES["p_2q"],
+                "readout": NOISE_RATES["p_readout"],
+            },
             "evaluation": self.evaluation,
             "samples": samples,
         }
@@ -294,6 +331,9 @@ class DemoService:
         t0 = time.perf_counter()
         vqc_proba, angles = self._vqc_scores(normalized)
         vqc_ms = 1000 * (time.perf_counter() - t0)
+        t0 = time.perf_counter()
+        noisy, mitigated = self._vqc_noisy(angles)
+        noisy_ms = 1000 * (time.perf_counter() - t0)
 
         # Peak envelope of the whole clip for the waveform drawing.
         chunks = np.array_split(np.abs(audio), ENVELOPE_POINTS)
@@ -316,4 +356,6 @@ class DemoService:
             | {"inputs": [float(a) for a in angles[0]]},
             "vqc": pack(LABELS[int(vqc_proba[0].argmax())], vqc_proba[0], vqc_ms)
             | {"angles": [float(a) for a in angles[0]]},
+            "vqc_noisy": pack(LABELS[int(noisy[0].argmax())], noisy[0], noisy_ms),
+            "vqc_mitigated": pack(LABELS[int(mitigated[0].argmax())], mitigated[0], noisy_ms),
         }
