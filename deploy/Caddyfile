@@ -1,0 +1,10 @@
+# Public entry point: Caddy forwards requests to the app on port 8000.
+#
+# Until a domain is set this serves plain HTTP on the server's IP. Browsers
+# only allow the microphone on HTTPS, so recording needs a domain: point the
+# domain's DNS A record at the server, replace ":80" below with the domain
+# (e.g. khmervoice.example.com), and Caddy gets an HTTPS certificate itself.
+:80 {
+	encode gzip
+	reverse_proxy 127.0.0.1:8000
+}

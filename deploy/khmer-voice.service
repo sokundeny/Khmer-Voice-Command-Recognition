@@ -1,0 +1,15 @@
+[Unit]
+Description=Khmer voice command web demo (SVM vs VQC)
+After=network.target
+
+[Service]
+User=ubuntu
+WorkingDirectory=/home/ubuntu/Khmer-Voice-Command-Recognition
+# Only reachable from this machine; Caddy forwards public traffic to it.
+ExecStart=/home/ubuntu/Khmer-Voice-Command-Recognition/.venv/bin/uvicorn web.server:app --host 127.0.0.1 --port 8000
+Environment=PYTHONUNBUFFERED=1
+Restart=always
+RestartSec=5
+
+[Install]
+WantedBy=multi-user.target
