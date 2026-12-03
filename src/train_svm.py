@@ -96,7 +96,8 @@ def build_model(y_train: pd.Series, groups_train: pd.Series) -> GridSearchCV:
 
     pipeline = Pipeline([
         ("scaler", StandardScaler()),
-        ("svm", SVC(random_state=RANDOM_STATE)),
+        # probability=True enables predict_proba (4 class probabilities for the UI).
+        ("svm", SVC(probability=True, random_state=RANDOM_STATE)),
     ])
 
     param_grid = {

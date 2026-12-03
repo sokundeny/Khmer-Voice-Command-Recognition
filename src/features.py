@@ -52,7 +52,7 @@ class FeatureConfig:
 #            = 13 x 4 = 52 features.
 # segments3_deltas: deltas computed separately for 3 time segments
 #            = 13 x 4 x 3 = 156 features. Keeps the order of sounds in the
-#            word; best for both the SVM and the quantum models in
+#            word; best for both the SVM and the VQC in
 #            leave-one-speaker-out tests (see README, "Improving accuracy").
 PRESETS = {
     "baseline": FeatureConfig(),

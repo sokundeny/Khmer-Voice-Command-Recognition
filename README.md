@@ -2,7 +2,7 @@
 
 A Khmer-language voice command classification project comparing **classical machine learning** and **quantum machine learning** approaches.
 
-The project aims to recognize four basic Khmer voice commands using audio feature extraction and three classification models: **SVM, QSVC, and VQC**.
+The project aims to recognize four basic Khmer voice commands using audio feature extraction and two classification models: a classical **SVM** and a quantum **VQC**.
 
 ## 1. Project Overview
 
@@ -24,8 +24,8 @@ There are **four classification classes** and **five spoken words**, since both 
 - Build a Khmer voice command dataset with recordings from multiple speakers.
 - Preprocess audio and extract Mel-Frequency Cepstral Coefficients (MFCCs).
 - Train a classical Support Vector Machine (SVM) baseline.
-- Implement Quantum Support Vector Classifier (QSVC) and Variational Quantum Classifier (VQC).
-- Compare classification performance and robustness across the three models.
+- Implement a Variational Quantum Classifier (VQC).
+- Compare classification performance and robustness of the two models.
 
 ## 2. Project Structure
 
@@ -42,7 +42,7 @@ khmer-voice-recognition/
 │   ├── reduce.py               # LDA (default) or PCA reduction to qubit-sized features
 │   ├── train_svm.py            # Classical SVM baseline
 │   ├── train_vqc.py            # Variational Quantum Classifier
-│   └── compare.py              # Leave-one-speaker-out SVM vs QSVC vs VQC
+│   └── compare.py              # Leave-one-speaker-out SVM vs VQC
 ├── notebooks/
 │   └── exploration.ipynb       # Exploratory data analysis
 ├── models/                     # Saved trained models
@@ -213,8 +213,7 @@ Dimensionality reduction
           +-------------------+
           |                   |
           v                   v
-     Classical SVM       Quantum models
-                          QSVC, VQC
+     Classical SVM       Quantum VQC
           |                   |
           +---------+---------+
                     |
@@ -243,7 +242,7 @@ Base MFCC settings:
 | Hop length | 160 samples (10 ms) |
 | Summary statistics | Mean and standard deviation |
 
-Each MFCC matrix (13 coefficients × N frames) is summarized into a fixed-length vector. There are three feature sets:
+Each MFCC matrix (13 coefficients × N frames) is summarized into a fixed-length vector. There are four feature sets:
 
 | Preset | Description | Features |
 |---|---|---|
@@ -265,7 +264,7 @@ uv run python -m src.features --preset segments4     # -> mfcc_features_segments
 
 ### Dimensionality Reduction
 
-The quantum models take one feature per qubit, so features are reduced before training (`src/reduce.py`):
+The VQC takes one feature per qubit, so features are reduced before training (`src/reduce.py`):
 
 ```text
 MFCC features (deltas, 52) -> per-speaker normalization -> shrinkage LDA (3) -> rescale to [0, pi]
@@ -325,10 +324,6 @@ uv run python -m src.train_svm --inputs features --test-speaker speaker_004
 
 Why the demo uses the LDA inputs: speaker normalization needs the speaker's own mean and std, which a new voice (an upload in the web demo) does not have. With the training speakers' average instead, the 156-feature SVM drops to 0.48 mean accuracy (0.20 on `speaker_004`, where it answers "no" to everything), while the LDA SVM keeps 0.63. Estimating the statistics from only 4 recordings (one per word) does not help the 156-feature SVM (0.45), because 4 recordings are too few for 156 means and stds.
 
-### Quantum Support Vector Classifier (QSVC)
-
-QSVC uses a `ZFeatureMap` quantum kernel on the 3 LDA features. It is currently run from `src/compare.py`.
-
 ### Variational Quantum Classifier (VQC)
 
 `src/train_vqc.py` trains a 3-qubit circuit: `Ry(x)` angle encoding + `RealAmplitudes(reps=5)`, optimized with COBYLA (1000 iterations) on a statevector simulator. It also reports accuracy on a noisy simulator, with and without readout error mitigation.
@@ -339,11 +334,11 @@ uv run python -m src.train_vqc
 
 ### Comparing all models
 
-`src/compare.py` trains every model once per speaker, holding that speaker out, and writes `results/comparison.txt`. The `SVM (3 LDA inputs)` row gets exactly the same 3 inputs as QSVC and VQC.
+`src/compare.py` trains every model once per speaker, holding that speaker out, and writes `results/comparison.txt`. The `SVM (3 LDA inputs)` row gets exactly the same 3 inputs as the VQC.
 
 ```bash
 uv run python -m src.compare             # takes several minutes because of the VQC
-uv run python -m src.compare --skip-vqc  # classical + QSVC only
+uv run python -m src.compare --skip-vqc  # SVMs only
 ```
 
 It reports accuracy twice: **calibrated** (the test speaker normalized with their own statistics) and **without calibration** (normalized with the training speakers' average, as for a new voice).
@@ -388,7 +383,6 @@ Leave-one-speaker-out mean accuracy over all 5 speakers (`results/comparison.txt
 |---|---|---|
 | SVM (3 LDA inputs) | 0.75 | 0.63 |
 | VQC (3 qubits) | 0.74 | 0.58 |
-| QSVC (3 qubits) | 0.73 | 0.63 |
 | SVM (all 156 features) | 0.72 | 0.48 |
 
 Per speaker, accuracy ranges from about 0.56 (`speaker_005`) to 0.90 (`speaker_001`). With 25–50 test recordings per speaker, differences of a few points are noise. The VQC is also sensitive to its random starting weights: the same settings scored 0.80 on `speaker_004` in the comparison and 0.70 in the served model.

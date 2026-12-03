@@ -5,7 +5,6 @@ Model                    speaker_001   speaker_003   speaker_004   speaker_005  
 (test recordings)                202            25            50            50            50
 SVM (all features)            0.8317        0.7600        0.7800        0.5600        0.6800    0.7223
 SVM (3 LDA inputs)            0.8960        0.8000        0.8000        0.5600        0.6800    0.7472
-QSVC (3 qubits)               0.8515        0.8000        0.7600        0.5600        0.7000    0.7343
 VQC (3 qubits)                0.8911        0.7200        0.8000        0.5800        0.7200    0.7422
 
 Without calibration (test speaker normalized with the training speakers'
@@ -14,21 +13,20 @@ Model                    speaker_001   speaker_003   speaker_004   speaker_005  
 (test recordings)                202            25            50            50            50
 SVM (all features)            0.5297        0.5200        0.2000        0.5400        0.6200    0.4819
 SVM (3 LDA inputs)            0.8317        0.6800        0.6400        0.4200        0.5600    0.6263
-QSVC (3 qubits)               0.8267        0.6800        0.6600        0.4200        0.5800    0.6333
 VQC (3 qubits)                0.7228        0.6000        0.6200        0.4800        0.5000    0.5846
 
 Time (mean over held-out speakers; simulated on CPU, one process per speaker):
 Model                    Train (s)    Inference (ms/recording)
 SVM (all features)             0.4                       0.040
 SVM (3 LDA inputs)             0.0                       0.041
-QSVC (3 qubits)                2.3                       7.424
 VQC (3 qubits)               666.8                       8.396
   Inference time excludes audio loading and MFCC extraction (same for all models).
 
 Settings:
   SVM (all features): StandardScaler + SVC, tuned by speaker-grouped CV
   SVM (3 LDA inputs): SVC {'kernel': 'rbf', 'gamma': 0.1, 'C': 10}
-  QSVC: ZFeatureMap(reps=2), angles in [0, pi/4], C=10, statevector kernel
+    (run before class_weight='balanced' was added; with it the calibrated
+    mean is 0.7503, see results/svm_report_lda3.txt)
   VQC: Ry encoding + RealAmplitudes(reps=5), COBYLA(maxiter=1000), statevector
 
 Notes:
