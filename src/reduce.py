@@ -33,10 +33,19 @@ MODELS_DIR = PROJECT_ROOT / "models"
 REDUCER_PATH = MODELS_DIR / "reducer.joblib"
 
 # Best setup found with leave-one-speaker-out testing:
-# MFCC + deltas -> per-speaker normalization -> shrinkage LDA to 3 values.
-DEFAULT_PRESET = "deltas"
+# MFCC + deltas over 3 time segments, duplicates removed ->
+# per-speaker normalization -> shrinkage LDA to 3 values.
+DEFAULT_PRESET = "segments3_deltas"
 DEFAULT_COMPONENTS = 3
 ANGLE_MAX = np.pi
+
+# SVM on the 3 LDA values (train_svm --inputs lda, compare.py). Fixed
+# rather than tuned by CV: the LDA has already seen every training
+# speaker's labels, so CV scores on its output are inflated. Chosen with
+# leave-one-speaker-out tests. class_weight="balanced" offsets "yes" having
+# the most recordings (two Khmer words): "stop" recall 0.78 -> 0.82 with the
+# same overall accuracy, fewer "stop" clips heard as "yes".
+SVM_LDA_PARAMS = dict(kernel="rbf", gamma=0.1, C=10, class_weight="balanced")
 
 
 # pca: keeps the directions with the most variation (unsupervised).
@@ -124,6 +133,7 @@ def fit_and_save(
     speaker_norm: bool = True,
     test_speaker: str | None = None,
     method: str = DEFAULT_METHOD,
+    drop_duplicates: bool = True,
 ) -> pd.DataFrame:
     """Fit the reducer on training data and save it with the reduced features."""
 
@@ -131,7 +141,7 @@ def fit_and_save(
     names = feature_names(config)
 
     print(f"Extracting '{preset}' features ({len(names)} per recording)...")
-    df = extract_feature_table(config, verbose=False)
+    df = extract_feature_table(config, verbose=False, drop_duplicates=drop_duplicates)
     if speaker_norm:
         print("Normalizing features per speaker.")
         df = normalize_by_speaker(df, names)
@@ -154,6 +164,7 @@ def fit_and_save(
             "n_components": n_components,
             "method": method,
             "speaker_norm": speaker_norm,
+            "drop_duplicates": drop_duplicates,
         },
         REDUCER_PATH,
     )
@@ -290,6 +301,11 @@ def main():
         "--test-speaker",
         help="Hold out this speaker for testing, e.g. speaker_001.",
     )
+    parser.add_argument(
+        "--keep-duplicates",
+        action="store_true",
+        help="Keep recordings that copy another take (volume or noise changed).",
+    )
     args = parser.parse_args()
 
     fit_and_save(
@@ -300,6 +316,7 @@ def main():
         speaker_norm=not args.no_speaker_norm,
         test_speaker=args.test_speaker,
         method=args.method,
+        drop_duplicates=not args.keep_duplicates,
     )
 
 

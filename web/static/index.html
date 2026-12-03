@@ -1,0 +1,241 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Khmer Voice Commands · Classical vs quantum</title>
+  <meta name="description" content="Say a Khmer command and see how a classical SVM and a 3-qubit quantum classifier recognise it.">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=Noto+Sans+Khmer:wght@500;600&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="app.css">
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='16' fill='%23fff'/%3E%3Cpath d='M9 13v6M13 10v12M17 8v16M21 11v10M25 14v4' stroke='%23000' stroke-width='2.4' stroke-linecap='round'/%3E%3C/svg%3E">
+</head>
+<body>
+  <header class="topbar">
+    <div class="topbar__inner">
+      <a class="brand" href="#try" aria-label="Khmer Voice Commands">
+        <svg class="brand__mark" viewBox="0 0 32 32" aria-hidden="true">
+          <rect width="32" height="32" rx="16" fill="currentColor"/>
+          <path d="M9 13v6M13 10v12M17 8v16M21 11v10M25 14v4" stroke="#000" stroke-width="2.4" stroke-linecap="round"/>
+        </svg>
+        <span class="brand__name">Khmer Voice Commands</span>
+      </a>
+      <nav class="nav" aria-label="Views">
+        <a class="nav__item" href="#try" data-view="try">Try it</a>
+        <a class="nav__item" href="#compare" data-view="compare"><span class="nav__long">Compare models</span><span class="nav__short">Compare</span></a>
+      </nav>
+    </div>
+  </header>
+
+  <main class="canvas">
+    <!-- One title per screen; app.js swaps its words with the view. -->
+    <div class="title-row">
+      <h1 id="page-title">Say a Khmer command</h1>
+      <p class="title-row__sub" id="page-sub">A classical model and a quantum model both listen to your clip and guess which word you said.</p>
+    </div>
+
+    <!-- ============ TRY IT ============ -->
+    <section class="view" id="view-try" aria-labelledby="page-title">
+
+      <div class="try-grid">
+        <!-- Input -->
+        <section class="panel" aria-labelledby="audio-title">
+          <h2 id="audio-title">Your audio</h2>
+
+          <p class="label">Words the models know</p>
+          <ul class="words">
+            <li><span lang="km">បាទ / ចាស</span><small>yes</small></li>
+            <li><span lang="km">ទេ</span><small>no</small></li>
+            <li><span lang="km">ទៅ</span><small>go</small></li>
+            <li><span lang="km">ឈប់</span><small>stop</small></li>
+          </ul>
+
+          <div class="source" role="tablist" aria-label="Where the audio comes from">
+            <button role="tab" id="tab-record" aria-controls="pane-record" aria-selected="true">Microphone</button>
+            <button role="tab" id="tab-upload" aria-controls="pane-upload" aria-selected="false" tabindex="-1">Upload</button>
+            <button role="tab" id="tab-sample" aria-controls="pane-sample" aria-selected="false" tabindex="-1">Sample clip</button>
+          </div>
+
+          <div class="pane" id="pane-record" role="tabpanel" aria-labelledby="tab-record">
+            <div class="mic">
+              <button class="mic__btn" id="rec-btn" type="button" aria-pressed="false" aria-describedby="rec-hint">
+                <svg class="mic__icon" viewBox="0 0 24 24" aria-hidden="true">
+                  <rect x="9" y="3" width="6" height="12" rx="3"/>
+                  <path d="M5.5 11a6.5 6.5 0 0 0 13 0M12 17.5V21"/>
+                </svg>
+                <span class="mic__stop" aria-hidden="true"></span>
+                <span class="visually-hidden" id="rec-name">Start recording</span>
+              </button>
+              <div class="mic__text">
+                <p class="mic__status" id="rec-status">Tap to record</p>
+                <p class="mic__hint" id="rec-hint">Say one word. Recording stops after 2.5 seconds.</p>
+              </div>
+            </div>
+          </div>
+
+          <div class="pane" id="pane-upload" role="tabpanel" aria-labelledby="tab-upload" hidden>
+            <label class="drop" id="drop">
+              <input type="file" id="file-input" accept="audio/*,.wav" aria-describedby="file-limit">
+              <svg class="drop__icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 16V4M7 9l5-5 5 5M4 16v3a1 1 0 0 0 1 1h14a1 1 0 0 0 1-1v-3"/></svg>
+              <span class="drop__main" id="drop-main">Choose an audio file or drop it here</span>
+              <span class="drop__limit" id="file-limit">WAV, MP3 or M4A · up to 5 MB</span>
+            </label>
+          </div>
+
+          <div class="pane" id="pane-sample" role="tabpanel" aria-labelledby="tab-sample" hidden>
+            <p class="pane__lead">Play a real clip of this word, from a speaker neither model heard during training.</p>
+            <div class="samples" id="sample-buttons"></div>
+          </div>
+
+          <div class="clip" id="clip" hidden>
+            <button type="button" class="clip__play" id="play-btn" aria-label="Play the clip">
+              <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 5.5v13l10.5-6.5z"/></svg>
+            </button>
+            <div class="clip__body">
+              <svg class="clip__wave" id="wave-svg" preserveAspectRatio="none" aria-hidden="true"></svg>
+              <p class="clip__meta" id="clip-meta"></p>
+            </div>
+          </div>
+
+          <button class="primary" id="predict-btn" type="button" disabled aria-describedby="predict-hint">Predict</button>
+          <p class="predict-hint" id="predict-hint">Record or choose a clip first.</p>
+        </section>
+
+        <!-- Result -->
+        <section class="panel result" id="result" aria-labelledby="result-title" aria-live="polite">
+          <h2 id="result-title">Result</h2>
+
+          <div class="result__empty" id="result-empty">
+            <svg class="result__empty-icon" viewBox="0 0 48 48" aria-hidden="true">
+              <path d="M8 24h4M16 16v16M22 10v28M28 18v12M34 13v22M40 22v4"/>
+            </svg>
+            <p class="result__empty-title">Your result will appear here</p>
+            <ol class="howto">
+              <li>Record your voice, upload a file or pick a sample clip.</li>
+              <li>Press Predict.</li>
+              <li>See which word each model heard, and how sure it was.</li>
+            </ol>
+          </div>
+
+          <div class="result__body" id="result-body" hidden>
+            <div class="answers">
+              <article class="answer" data-model="svm">
+                <header class="answer__head">
+                  <span class="dot dot--svm" aria-hidden="true"></span>
+                  <h3>Classical model</h3>
+                  <span class="answer__tag">SVM</span>
+                  <span class="answer__status" id="svm-status"></span>
+                </header>
+                <p class="answer__word"><span lang="km" id="svm-word"></span> <span class="answer__en" id="svm-en"></span></p>
+                <p class="answer__conf" id="svm-conf"></p>
+                <ul class="bars" id="svm-bars" aria-label="Classical model confidence for each word"></ul>
+              </article>
+
+              <article class="answer" data-model="vqc">
+                <header class="answer__head">
+                  <span class="dot dot--vqc" aria-hidden="true"></span>
+                  <h3>Quantum model</h3>
+                  <span class="answer__tag">VQC</span>
+                  <span class="answer__status" id="vqc-status"></span>
+                </header>
+                <p class="answer__word"><span lang="km" id="vqc-word"></span> <span class="answer__en" id="vqc-en"></span></p>
+                <p class="answer__conf" id="vqc-conf"></p>
+                <ul class="bars" id="vqc-bars" aria-label="Quantum model confidence for each word"></ul>
+              </article>
+            </div>
+
+            <details class="details">
+              <summary>How each model decided</summary>
+              <div class="details__grid">
+                <div>
+                  <p class="details__title"><span class="dot dot--svm" aria-hidden="true"></span>Classical: the same <span id="svm-count">3</span> values</p>
+                  <svg class="strip" id="svm-inputs" viewBox="0 0 260 44" preserveAspectRatio="none" aria-hidden="true"></svg>
+                  <p class="details__text" id="svm-explain">The clip is cut into 3 parts (start, middle, end of the word). Each part becomes MFCC numbers (how energy spreads over pitch bands, and how fast it changes), adjusted for the speaker's voice. LDA squeezes them into the 3 values that best tell the words apart. The SVM reads them as a point in 3-D space and draws the boundaries between the words.</p>
+                  <p class="details__meta" id="svm-meta"></p>
+                </div>
+                <div>
+                  <p class="details__title"><span class="dot dot--vqc" aria-hidden="true"></span>Quantum: 3 qubit rotations</p>
+                  <ul class="dials" id="vqc-angles"></ul>
+                  <p class="details__text">The same 3 values, each turned into a rotation of one qubit. A trained circuit then mixes the qubits, and the word is read from the measured outcomes.</p>
+                  <p class="details__meta" id="vqc-meta"></p>
+                </div>
+              </div>
+            </details>
+          </div>
+
+          <div class="result__error" id="result-error" hidden>
+            <p id="error-text"></p>
+            <button type="button" class="link-btn" id="retry-btn">Try again</button>
+          </div>
+        </section>
+      </div>
+    </section>
+
+    <!-- ============ COMPARE ============ -->
+    <section class="view" id="view-compare" aria-labelledby="page-title" hidden>
+
+      <div class="compare-grid">
+        <section class="panel kpis" aria-label="Headline results">
+          <div class="kpi">
+            <p class="kpi__label"><span class="dot dot--svm" aria-hidden="true"></span>Classical accuracy</p>
+            <p class="kpi__value num" id="kpi-svm">—</p>
+          </div>
+          <div class="kpi">
+            <p class="kpi__label"><span class="dot dot--vqc" aria-hidden="true"></span>Quantum accuracy</p>
+            <p class="kpi__value num" id="kpi-vqc">—</p>
+          </div>
+          <div class="kpi">
+            <p class="kpi__label">Test clips</p>
+            <p class="kpi__value num" id="kpi-clips">—</p>
+          </div>
+        </section>
+
+        <section class="panel chart-card" aria-labelledby="chart-title">
+          <div class="card-head">
+            <h2 id="chart-title">Scores on the test speaker</h2>
+            <div class="legend" aria-hidden="true">
+              <span><i class="dot dot--svm"></i>Classical</span>
+              <span><i class="dot dot--vqc"></i>Quantum</span>
+            </div>
+          </div>
+          <div class="chart" id="metric-chart"></div>
+          <dl class="defs">
+            <div><dt>Accuracy</dt><dd>Share of all clips it got right.</dd></div>
+            <div><dt>Precision</dt><dd>When it names a word, how often that is right.</dd></div>
+            <div><dt>Recall</dt><dd>Of each word's clips, how many it found.</dd></div>
+            <div><dt>F1-score</dt><dd>Precision and recall combined into one number.</dd></div>
+          </dl>
+        </section>
+
+        <section class="panel table-card" aria-labelledby="table-title">
+          <h2 id="table-title">Right answers per word</h2>
+          <table class="table">
+            <thead>
+              <tr><th scope="col">Word</th><th scope="col" class="num">Classical</th><th scope="col" class="num">Quantum</th></tr>
+            </thead>
+            <tbody id="recall-body"></tbody>
+            <tfoot id="recall-total"></tfoot>
+          </table>
+          <p class="table-note">Bold marks the model with more right answers for that word.</p>
+        </section>
+
+        <section class="panel about" aria-labelledby="about-title">
+          <h2 id="about-title">About this test</h2>
+          <div class="about__grid">
+            <p id="about-data"></p>
+            <p id="about-voice"></p>
+            <p id="about-speed"></p>
+          </div>
+        </section>
+      </div>
+    </section>
+  </main>
+
+  <footer class="foot">
+    <p>Khmer Voice Command Recognition · classical and quantum machine learning on MFCC features. Quantum circuits run on an exact simulator.</p>
+  </footer>
+
+  <script src="app.js" defer></script>
+</body>
+</html>

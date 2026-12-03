@@ -31,12 +31,11 @@ from features import (  # noqa: E402
     normalize_by_speaker,
 )
 from preprocess import LABELS  # noqa: E402
-from reduce import DEFAULT_COMPONENTS, DEFAULT_PRESET, make_reducer  # noqa: E402
+from reduce import DEFAULT_COMPONENTS, DEFAULT_PRESET, SVM_LDA_PARAMS, make_reducer  # noqa: E402
 
 REPORT_PATH = PROJECT_ROOT / "results" / "comparison.txt"
 
 # Settings chosen with leave-one-speaker-out experiments (see report notes).
-SVM_LDA = dict(kernel="rbf", gamma=0.1, C=10)
 QSVC_ANGLE_MAX = np.pi / 4
 QSVC_FM_REPS = 2
 QSVC_C = 10
@@ -57,7 +56,7 @@ def run_svm_lda(X_train, y_train):
     """Classical SVM on the same 3 inputs the quantum models get."""
     model = Pipeline([
         ("reduce", make_reducer(DEFAULT_COMPONENTS, "lda")),
-        ("svm", SVC(**SVM_LDA)),
+        ("svm", SVC(**SVM_LDA_PARAMS)),
     ])
     return model.fit(X_train, y_train).predict
 
@@ -110,12 +109,29 @@ def run_vqc(X_train, y_train, seed=0):
     )
 
 
-def evaluate_speaker(df, names, speaker, models):
-    """Train every model with one speaker held out; return accuracies."""
+def uncalibrated_test(raw, names, test):
+    """
+    Normalize the held-out speaker without their own statistics: use the
+    mean of the training speakers' means and stds instead. This is what a
+    new voice with no calibration recordings gets (web demo uploads).
+    """
+    grouped = raw[~test].groupby("speaker_id")[names]
+    mean = grouped.mean().mean().to_numpy()
+    std = grouped.std(ddof=0).replace(0, 1).fillna(1).mean().to_numpy()
+    return (raw.loc[test, names].to_numpy() - mean) / std
+
+
+def evaluate_speaker(df, raw, names, speaker, models):
+    """
+    Train every model with one speaker held out; return accuracies with the
+    test speaker calibrated (own statistics) and uncalibrated.
+    df is normalized per speaker; raw is the same table before that.
+    """
     test = (df["speaker_id"] == speaker).to_numpy()
     X, y = df[names].to_numpy(), df["label"].to_numpy()
     groups = df["speaker_id"].to_numpy()
     X_train, y_train, X_test, y_test = X[~test], y[~test], X[test], y[test]
+    X_test_uncal = uncalibrated_test(raw, names, test)
 
     runners = {
         "SVM (all features)": lambda: run_svm_full(X_train, y_train, groups[~test]),
@@ -135,10 +151,12 @@ def evaluate_speaker(df, names, speaker, models):
         infer_ms = 1000 * (time.perf_counter() - start) / len(X_test)
 
         result[name] = accuracy_score(y_test, predictions)
+        result[f"{name} uncal"] = accuracy_score(y_test, predict(X_test_uncal))
         result[f"{name} train_s"] = train_seconds
         result[f"{name} infer_ms"] = infer_ms
         print(
-            f"  {speaker}: {name:<20} acc {result[name]:.4f} | "
+            f"  {speaker}: {name:<20} acc {result[name]:.4f} "
+            f"(uncalibrated {result[f'{name} uncal']:.4f}) | "
             f"train {train_seconds:.1f}s | inference {infer_ms:.2f} ms/recording",
             flush=True,
         )
@@ -154,12 +172,23 @@ def format_report(results, models, preset, n_features):
         f"{'Model':<22}" + "".join(f"{r['speaker']:>14}" for r in results) + f"{'Mean':>10}",
         f"{'(test recordings)':<22}" + "".join(f"{r['n_test']:>14}" for r in results),
     ]
-    for name in models:
-        accuracies = [r[name] for r in results]
-        lines.append(
-            f"{name:<22}" + "".join(f"{a:>14.4f}" for a in accuracies)
-            + f"{np.mean(accuracies):>10.4f}"
-        )
+    def table(suffix):
+        for name in models:
+            accuracies = [r[name + suffix] for r in results]
+            lines.append(
+                f"{name:<22}" + "".join(f"{a:>14.4f}" for a in accuracies)
+                + f"{np.mean(accuracies):>10.4f}"
+            )
+
+    header = lines[-2:]
+    table("")
+    lines += [
+        "",
+        "Without calibration (test speaker normalized with the training speakers'",
+        "average statistics, as for a new voice in the web demo):",
+        *header,
+    ]
+    table(" uncal")
     lines += [
         "",
         "Time (mean over held-out speakers; simulated on CPU, one process per speaker):",
@@ -175,15 +204,18 @@ def format_report(results, models, preset, n_features):
         "",
         "Settings:",
         f"  SVM (all features): StandardScaler + SVC, tuned by speaker-grouped CV",
-        f"  SVM (3 LDA inputs): SVC {SVM_LDA}",
+        f"  SVM (3 LDA inputs): SVC {SVM_LDA_PARAMS}",
         f"  QSVC: ZFeatureMap(reps={QSVC_FM_REPS}), angles in [0, pi/4], C={QSVC_C}, statevector kernel",
         f"  VQC: Ry encoding + RealAmplitudes(reps={VQC_ANSATZ_REPS}), COBYLA(maxiter={VQC_MAXITER}), statevector",
         "",
         "Notes:",
         "  - Each column trains on the other speakers and tests on that speaker only.",
-        "  - The fixed settings above were chosen by trying several options on these",
-        "    same 3 speakers, so all scores are slightly optimistic. With few test",
-        "    recordings (25 for one speaker), differences of ~3 points are noise.",
+        "  - Calibrated: the test speaker is normalized with their own mean and std",
+        "    over all their recordings (no labels used).",
+        f"  - The fixed settings above were chosen by trying several options on these",
+        f"    same {len(results)} speakers, so all scores are slightly optimistic. With few test",
+        f"    recordings ({min(r['n_test'] for r in results)} for the smallest speaker), "
+        "differences of a few points are noise.",
     ]
     return "\n".join(lines) + "\n"
 
@@ -198,7 +230,8 @@ def main():
 
     names = feature_names(PRESETS[args.preset])
     print(f"Extracting '{args.preset}' features ({len(names)} per recording)...")
-    df = normalize_by_speaker(extract_feature_table(PRESETS[args.preset], verbose=False), names)
+    raw = extract_feature_table(PRESETS[args.preset], verbose=False, drop_duplicates=True)
+    df = normalize_by_speaker(raw, names)
     speakers = sorted(df["speaker_id"].unique())
     if len(speakers) < 2:
         raise RuntimeError("Need at least 2 speakers for leave-one-speaker-out.")
@@ -206,7 +239,7 @@ def main():
 
     # One process per held-out speaker, in parallel.
     results = Parallel(n_jobs=len(speakers))(
-        delayed(evaluate_speaker)(df, names, speaker, models) for speaker in speakers
+        delayed(evaluate_speaker)(df, raw, names, speaker, models) for speaker in speakers
     )
 
     report = format_report(results, models, args.preset, len(names))

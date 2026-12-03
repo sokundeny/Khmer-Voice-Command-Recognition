@@ -6,6 +6,7 @@ from typing import BinaryIO
 import librosa
 import numpy as np
 import pandas as pd
+import soundfile as sf
 
 from preprocess import preprocess_audio, RAW_DIR, LABELS
 
@@ -48,11 +49,16 @@ class FeatureConfig:
 # segments4: the same, computed separately for 4 time segments
 #            = 13 x 2 x 4 = 104 features (tested improvement).
 # deltas:    baseline + mean and std of the 13 MFCC deltas
-#            = 13 x 4 = 52 features (best for the quantum models).
+#            = 13 x 4 = 52 features.
+# segments3_deltas: deltas computed separately for 3 time segments
+#            = 13 x 4 x 3 = 156 features. Keeps the order of sounds in the
+#            word; best for both the SVM and the quantum models in
+#            leave-one-speaker-out tests (see README, "Improving accuracy").
 PRESETS = {
     "baseline": FeatureConfig(),
     "segments4": FeatureConfig(n_segments=4),
     "deltas": FeatureConfig(deltas=True),
+    "segments3_deltas": FeatureConfig(n_segments=3, deltas=True),
 }
 
 
@@ -185,21 +191,62 @@ def list_recordings() -> list[tuple[Path, str]]:
     return recordings
 
 
+def find_duplicates(
+    recordings: list[tuple[Path, str]],
+    min_correlation: float = 0.95,
+) -> set[Path]:
+    """
+    Return recordings that copy an earlier one of the same speaker and label.
+
+    A copy has the same number of samples and a waveform correlation above
+    min_correlation: the same take with its volume changed or noise added.
+    The dataset holds many such copies (about 50 per word for speaker_001);
+    training on them teaches the models one take instead of the word, and
+    makes that speaker count for more than the others.
+    """
+
+    kept: dict[tuple, list[np.ndarray]] = {}
+    duplicates = set()
+
+    for file_path, label in recordings:
+        audio, _ = sf.read(file_path, dtype="float32")
+        if audio.ndim > 1:
+            audio = audio.mean(axis=1)
+        key = (parse_filename(file_path), label, len(audio))
+        group = kept.setdefault(key, [])
+
+        if any(np.corrcoef(audio, other)[0, 1] > min_correlation for other in group):
+            duplicates.add(file_path)
+        else:
+            group.append(audio)
+
+    return duplicates
+
+
 def extract_feature_table(
     config: FeatureConfig = FeatureConfig(),
     verbose: bool = True,
+    drop_duplicates: bool = False,
 ) -> pd.DataFrame:
     """
     Extract features from all recordings in data/raw.
 
     Returns one row per recording with the columns filename, speaker_id,
     label, then one column per feature (see feature_names()).
+    With drop_duplicates, copies found by find_duplicates() are skipped.
     """
 
     names = feature_names(config)
     records = []
 
-    for file_path, label in list_recordings():
+    recordings = list_recordings()
+    if drop_duplicates:
+        duplicates = find_duplicates(recordings)
+        recordings = [r for r in recordings if r[0] not in duplicates]
+        print(f"Skipping {len(duplicates)} duplicated recordings "
+              f"(same take with volume or noise changed).")
+
+    for file_path, label in recordings:
         try:
             speaker_id = parse_filename(file_path)
             features = extract_mfcc(file_path, config)

@@ -247,11 +247,12 @@ Each MFCC matrix (13 coefficients × N frames) is summarized into a fixed-length
 
 | Preset | Description | Features |
 |---|---|---|
-| `baseline` | Mean and std of 13 MFCCs over the whole recording (default for `train_svm.py`) | 13 × 2 = 26 |
-| `deltas` | `baseline` plus mean and std of the MFCC deltas (default for `reduce.py` / VQC) | 13 × 4 = 52 |
+| `baseline` | Mean and std of 13 MFCCs over the whole recording | 13 × 2 = 26 |
+| `deltas` | `baseline` plus mean and std of the MFCC deltas | 13 × 4 = 52 |
 | `segments4` | `baseline` computed separately for 4 equal time segments of the word | 13 × 2 × 4 = 104 |
+| `segments3_deltas` | `deltas` computed separately for 3 time segments (start, middle, end); **default** | 13 × 4 × 3 = 156 |
 
-Averaging over the whole recording loses the order of the sounds in a word. `deltas` and `segments4` keep some of it.
+Averaging over the whole recording loses the order of the sounds in a word. The other presets keep some of it; `segments3_deltas` worked best for every model in leave-one-speaker-out tests.
 
 Features are then **normalized per speaker** (`features.normalize_by_speaker`): each speaker's features are centered and scaled using that speaker's own recordings. This removes much of the difference between voices and microphones, and is the main reason the models work on unseen speakers.
 
@@ -312,11 +313,17 @@ All models should use the split from `load_reduced_features()` so results are co
 
 ### Support Vector Machine (SVM)
 
-`src/train_svm.py` trains a scikit-learn SVM on all MFCC features (no reduction), tuned with speaker-grouped cross-validation, and reports leave-one-speaker-out accuracy.
+`src/train_svm.py` trains a scikit-learn SVM and reports test-speaker and leave-one-speaker-out accuracy. It has two input modes:
+
+- `--inputs lda` (default): the reducer's 3 LDA values, the same inputs, split and speaker normalization as the VQC (run `src.reduce` first). RBF kernel, `gamma=0.1`, `C=10`. Saves `models/svm_lda3.joblib` and `results/svm_report_lda3.txt`. **The web demo serves this model.**
+- `--inputs features`: all 156 MFCC features, tuned with speaker-grouped cross-validation. Saves `models/svm_model.joblib` and `results/svm_report.txt`.
 
 ```bash
-uv run python -m src.train_svm --test-speaker speaker_004
+uv run python -m src.train_svm                                            # LDA inputs
+uv run python -m src.train_svm --inputs features --test-speaker speaker_004
 ```
+
+Why the demo uses the LDA inputs: speaker normalization needs the speaker's own mean and std, which a new voice (an upload in the web demo) does not have. With the training speakers' average instead, the 156-feature SVM drops to 0.48 mean accuracy (0.20 on `speaker_004`, where it answers "no" to everything), while the LDA SVM keeps 0.63. Estimating the statistics from only 4 recordings (one per word) does not help the 156-feature SVM (0.45), because 4 recordings are too few for 156 means and stds.
 
 ### Quantum Support Vector Classifier (QSVC)
 
@@ -339,6 +346,18 @@ uv run python -m src.compare             # takes several minutes because of the 
 uv run python -m src.compare --skip-vqc  # classical + QSVC only
 ```
 
+It reports accuracy twice: **calibrated** (the test speaker normalized with their own statistics) and **without calibration** (normalized with the training speakers' average, as for a new voice).
+
+### Web demo
+
+`web/` serves a page that classifies a recording with the SVM and the VQC side by side. Train first (`src.reduce`, `src.train_svm`, `src.train_vqc`), then:
+
+```bash
+uv run python -m web.server   # http://127.0.0.1:8000
+```
+
+The first start extracts features for every recording (about a minute) and caches them in `models/web_feature_cache.joblib`; the cache rebuilds itself when the recordings change or the file is unreadable. Sample clips come from the held-out speaker and are calibrated; uploaded clips are not, so expect lower accuracy on them (see the "without calibration" results below).
+
 ## 9. Evaluation
 
 Models are compared using:
@@ -354,14 +373,25 @@ Experiments use consistent data splits to support fair comparisons.
 
 ### Current results
 
-Test speaker `speaker_004` (50 recordings), trained on the other 3 speakers (`results/svm_report.txt`, `results/vqc_report_lda3.txt`):
+Dataset: 5 speakers (`speaker_001`, `003`, `004`, `005`, `006`), 377 recordings after removing 198 duplicated takes of `speaker_001`.
 
-| Model | Inputs | Test accuracy |
+Models served by the web demo: test speaker `speaker_004` (50 recordings), trained on the other 4 (`results/svm_report_lda3.txt`, `results/vqc_report_lda3.txt`):
+
+| Model | Inputs | Calibrated | Without calibration |
+|---|---|---|---|
+| SVM | 3 LDA values | 0.80 | 0.64 |
+| VQC (3 qubits) | 3 LDA values | 0.70 (0.68 on the noisy simulator) | 0.66 |
+
+Leave-one-speaker-out mean accuracy over all 5 speakers (`results/comparison.txt`):
+
+| Model | Calibrated | Without calibration |
 |---|---|---|
-| SVM | 26 baseline features | 0.62 |
-| VQC (3 qubits) | 3 LDA features | 0.60 (0.60 on the noisy simulator) |
+| SVM (3 LDA inputs) | 0.75 | 0.63 |
+| VQC (3 qubits) | 0.74 | 0.58 |
+| QSVC (3 qubits) | 0.73 | 0.63 |
+| SVM (all 156 features) | 0.72 | 0.48 |
 
-Leave-one-speaker-out comparison from the earlier 3-speaker dataset (`results/comparison.txt`, not yet rerun with `speaker_006`): SVM (3 LDA inputs) 0.79, QSVC 0.76, VQC 0.71, SVM (all features) 0.70.
+Per speaker, accuracy ranges from about 0.56 (`speaker_005`) to 0.90 (`speaker_001`). With 25–50 test recordings per speaker, differences of a few points are noise. The VQC is also sensitive to its random starting weights: the same settings scored 0.80 on `speaker_004` in the comparison and 0.70 in the served model.
 
 ## 10. Development Commands
 
