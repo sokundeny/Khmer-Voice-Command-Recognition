@@ -225,7 +225,7 @@
 
   const sources = ["record", "upload", "sample"];
   function selectSource(source, focus = false) {
-    if (recorder?.state === "recording") stopRecording();
+    stopRecording();
     state.source = source;
     sources.forEach((s) => {
       const tab = $(`#tab-${s}`), on = s === source;
@@ -250,6 +250,9 @@
   // ================= microphone =================
 
   let recorder = null, timer = null, started = 0;
+  let starting = false, cancelStart = false;   // mic permission / startup in flight
+
+  function stopTimer() { clearInterval(timer); timer = null; }
   const recBtn = $("#rec-btn"), recStatus = $("#rec-status"), recHint = $("#rec-hint");
 
   function resetMicText() {
@@ -269,25 +272,46 @@
       return;
     }
     let stream;
+    starting = true;
+    cancelStart = false;
+    recBtn.setAttribute("aria-pressed", "true");
+    $("#rec-name").textContent = "Stop recording";
+    recStatus.textContent = "Starting microphone…";
     try {
       stream = await navigator.mediaDevices.getUserMedia({ audio: { channelCount: 1, echoCancellation: false, noiseSuppression: false } });
     } catch {
+      starting = false;
+      recBtn.setAttribute("aria-pressed", "false");
+      $("#rec-name").textContent = "Record again";
       micError("Microphone access was blocked. Allow it in the browser's address bar, or use Upload.");
+      return;
+    }
+    starting = false;
+    if (cancelStart || state.source !== "record") {   // tapped stop (or switched source) before the mic was ready
+      stream.getTracks().forEach((t) => t.stop());
+      recBtn.setAttribute("aria-pressed", "false");
+      $("#rec-name").textContent = "Record again";
+      resetMicText();
       return;
     }
     ctx().resume();
     clearClip();
+    stopTimer();
     const chunks = [];
-    recorder = new MediaRecorder(stream);
-    recorder.ondataavailable = (e) => e.data.size && chunks.push(e.data);
-    recorder.onstop = async () => {
+    const rec = (recorder = new MediaRecorder(stream));
+    rec.ondataavailable = (e) => e.data.size && chunks.push(e.data);
+    rec.onstop = async () => {
       stream.getTracks().forEach((t) => t.stop());
-      clearInterval(timer);
+      stopTimer();
       recBtn.setAttribute("aria-pressed", "false");
       $("#rec-name").textContent = "Record again";
-      if (state.source !== "record") return;   // stopped by switching to Upload or Sample
+      if (state.source !== "record") { resetMicText(); return; }   // stopped by switching to Upload or Sample
+      if (!chunks.length) {
+        micError("The recording was too short. Tap the microphone and say your word.");
+        return;
+      }
       try {
-        await setClip(await new Blob(chunks, { type: recorder.mimeType }).arrayBuffer(), "Your recording");
+        await setClip(await new Blob(chunks, { type: rec.mimeType }).arrayBuffer(), "Your recording");
         recStatus.textContent = "Got it";
         recHint.textContent = "Tap the microphone to record again.";
       } catch (err) {
@@ -297,10 +321,8 @@
       // Recording stopped (tapped or hit the time limit): predict right away.
       predict();
     };
-    recorder.start();
+    rec.start();
     started = performance.now();
-    recBtn.setAttribute("aria-pressed", "true");
-    $("#rec-name").textContent = "Stop recording";
     recHint.classList.remove("is-error");
     recHint.textContent = "Say your word now. Tap again to stop.";
     const tick = () => {
@@ -311,8 +333,17 @@
     tick();
     timer = setInterval(tick, 100);
   }
-  function stopRecording() { if (recorder?.state === "recording") recorder.stop(); }
-  recBtn.addEventListener("click", () => (recorder?.state === "recording" ? stopRecording() : startRecording()));
+  function stopRecording() {
+    if (starting) { cancelStart = true; return; }
+    if (recorder?.state !== "recording") return;
+    stopTimer();   // freeze the counter now; onstop fires asynchronously
+    recStatus.textContent = "Processing…";
+    recorder.stop();
+  }
+  recBtn.addEventListener("click", () => {
+    if (starting || recorder?.state === "recording") stopRecording();
+    else startRecording();
+  });
 
   // ================= upload =================
 
