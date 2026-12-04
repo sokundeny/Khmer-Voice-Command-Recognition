@@ -82,12 +82,14 @@ def _has_speech(audio: np.ndarray) -> bool:
     return loud >= MIN_SPEECH_LEVEL_DBFS and loud - quiet >= MIN_SPEECH_CONTRAST_DB
 
 
-def _read_comparison(path: Path = COMPARISON_PATH) -> dict | None:
+def _read_comparison(vqc_prefix: str = "VQC", path: Path = COMPARISON_PATH) -> dict | None:
     """
     Leave-one-speaker-out results written by src.compare, for the Compare
     page: per held-out speaker, calibrated and uncalibrated, for the SVM on
     the LDA inputs and the VQC. None if the file is missing or not in the
     expected format; the page then leaves that section out.
+    vqc_prefix picks the quantum rows trained like the served model
+    ("QNG" for QNG + fidelity loss, "VQC" for COBYLA).
     """
     try:
         lines = path.read_text(encoding="utf-8").splitlines()
@@ -107,8 +109,9 @@ def _read_comparison(path: Path = COMPARISON_PATH) -> dict | None:
             i += 1
         (speakers, n_test, calibrated), (_, _, uncalibrated) = tables[:2]
 
-        vqc = next((n for n in calibrated if n.startswith("VQC mean of")), None)             or next(n for n in calibrated if n.startswith("VQC"))
-        runs = int(vqc.split()[3]) if vqc.startswith("VQC mean of") else 1
+        rows = [n for n in calibrated if n.startswith(vqc_prefix)]             or [n for n in calibrated if n.startswith("VQC")]
+        vqc = next((n for n in rows if " mean of " in n), rows[0])
+        runs = int(vqc.split(" mean of ")[1].split()[0]) if " mean of " in vqc else 1
 
         def pick(rows: dict, name: str) -> dict:
             *per_speaker, mean = rows[name]
@@ -349,7 +352,9 @@ class DemoService:
                 "readout": NOISE_RATES["p_readout"],
             },
             "evaluation": self.evaluation,
-            "all_speakers": _read_comparison(),
+            "all_speakers": _read_comparison(
+                "QNG" if str(self.vqc_saved.get("optimizer", "")).startswith("QNG") else "VQC"
+            ),
             "samples": samples,
         }
 
