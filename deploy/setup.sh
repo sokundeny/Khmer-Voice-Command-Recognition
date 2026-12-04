@@ -11,7 +11,7 @@ set -euo pipefail
 APP_DIR="$(cd "$(dirname "$0")/.." && pwd)"
 cd "$APP_DIR"
 
-for path in models/svm_lda3.joblib models/vqc_model_lda3.joblib models/reducer.joblib data/raw data/processed; do
+for path in models/svm_lda3.joblib models/vqc_model_lda3_qng_fidelity.joblib models/reducer.joblib data/raw data/processed; do
   [ -e "$path" ] || { echo "Missing $path: copy it to the server first." >&2; exit 1; }
 done
 

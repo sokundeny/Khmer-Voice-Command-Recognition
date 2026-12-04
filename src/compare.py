@@ -39,6 +39,9 @@ REPORT_PATH = PROJECT_ROOT / "results" / "comparison.txt"
 # Settings chosen with leave-one-speaker-out experiments (see report notes).
 VQC_ANSATZ_REPS = 5
 VQC_MAXITER = 1000
+# Fidelity loss + Quantum Natural Gradient (src/qng.py).
+QNG_LR = 0.1
+QNG_MAXITER = 200
 
 
 def run_svm_full(X_train, y_train, groups_train):
@@ -102,6 +105,35 @@ def run_vqc(X_train, y_train, seed=0):
     return lambda X: trained.predict(reducer.transform(X))
 
 
+def run_vqc_qng(X_train, y_train, seed=0):
+    """Same circuit as run_vqc, trained with fidelity loss + Quantum Natural Gradient."""
+    from qiskit.circuit.library import real_amplitudes
+    from train_vqc import TrainedVQC, build_ry_feature_map
+    from src import qng
+
+    reducer = make_reducer(DEFAULT_COMPONENTS, "lda")
+    Z_train = reducer.fit_transform(X_train, y_train)
+    labels = list(LABELS)
+    y_idx = np.array([labels.index(label) for label in y_train])
+
+    ansatz = real_amplitudes(DEFAULT_COMPONENTS, reps=VQC_ANSATZ_REPS)
+    weights, _ = qng.train(
+        build_ry_feature_map(DEFAULT_COMPONENTS), ansatz, Z_train, y_idx, len(labels),
+        loss="fidelity", optimizer="qng", lr=QNG_LR, maxiter=QNG_MAXITER,
+        initial_point=np.random.default_rng(seed).uniform(-np.pi, np.pi, ansatz.num_parameters),
+        verbose=False,
+    )
+    trained = TrainedVQC({
+        "weights": weights,
+        "labels": labels,
+        "n_qubits": DEFAULT_COMPONENTS,
+        "feature_map": "ry",
+        "fm_reps": 1,
+        "ansatz_reps": VQC_ANSATZ_REPS,
+    })
+    return lambda X: trained.predict(reducer.transform(X))
+
+
 def uncalibrated_test(raw, names, test):
     """
     Normalize the held-out speaker without their own statistics: use the
@@ -115,6 +147,8 @@ def uncalibrated_test(raw, names, test):
 
 
 VQC = "VQC (3 qubits)"
+VQC_QNG = "VQC QNG + fidelity"
+QUANTUM = (VQC, VQC_QNG)
 
 
 def evaluate(df, raw, names, speaker, name, seed=None):
@@ -134,6 +168,7 @@ def evaluate(df, raw, names, speaker, name, seed=None):
         "SVM (all features)": lambda: run_svm_full(X_train, y_train, groups[~test]),
         "SVM (3 LDA inputs)": lambda: run_svm_lda(X_train, y_train),
         VQC: lambda: run_vqc(X_train, y_train, seed=seed),
+        VQC_QNG: lambda: run_vqc_qng(X_train, y_train, seed=seed),
     }
 
     start = time.perf_counter()
@@ -175,9 +210,8 @@ def format_report(results, models, seeds, preset, n_features):
         )
 
     # One row per SVM, one per VQC seed, then the VQC mean over seeds.
-    rows = [(m, None, m) for m in models if m != VQC]
-    if VQC in models:
-        rows += [(VQC, s, f"VQC seed {s}") for s in seeds]
+    rows = [(m, None, m) for m in models if m not in QUANTUM]
+    short = {VQC: "VQC", VQC_QNG: "QNG"}
 
     lines = [
         "Leave-one-speaker-out comparison",
@@ -195,19 +229,23 @@ def format_report(results, models, seeds, preset, n_features):
         for model, seed, label in rows:
             accs = [pick(model, seed, s, key) for s in speakers]
             lines.append(f"{label:<24}" + "".join(f"{a:>14.4f}" for a in accs) + f"{np.mean(accs):>10.4f}")
-        if VQC in models and len(seeds) > 1:
-            per_seed = np.array([[pick(VQC, seed, s, key) for s in speakers] for seed in seeds])
-            means = per_seed.mean(axis=1)     # leave-one-speaker-out mean of each seed
-            lines.append(
-                f"{f'VQC mean of {len(seeds)} seeds':<24}"
-                + "".join(f"{a:>14.4f}" for a in per_seed.mean(axis=0))
-                + f"{means.mean():>10.4f}"
-            )
-            lines.append(
-                f"{'  std over seeds':<24}"
-                + "".join(f"{a:>14.4f}" for a in per_seed.std(axis=0))
-                + f"{means.std():>10.4f}"
-            )
+        for quantum in (q for q in QUANTUM if q in models):
+            per_seed = np.array([[pick(quantum, seed, s, key) for s in speakers] for seed in seeds])
+            for seed, accs in zip(seeds, per_seed):
+                label = f"{short[quantum]} seed {seed}"
+                lines.append(f"{label:<24}" + "".join(f"{a:>14.4f}" for a in accs) + f"{accs.mean():>10.4f}")
+            if len(seeds) > 1:
+                means = per_seed.mean(axis=1)     # leave-one-speaker-out mean of each seed
+                lines.append(
+                    f"{f'{short[quantum]} mean of {len(seeds)} seeds':<24}"
+                    + "".join(f"{a:>14.4f}" for a in per_seed.mean(axis=0))
+                    + f"{means.mean():>10.4f}"
+                )
+                lines.append(
+                    f"{'  std over seeds':<24}"
+                    + "".join(f"{a:>14.4f}" for a in per_seed.std(axis=0))
+                    + f"{means.std():>10.4f}"
+                )
 
     table("acc")
     lines += [
@@ -235,6 +273,8 @@ def format_report(results, models, seeds, preset, n_features):
         f"  SVM (3 LDA inputs): SVC {SVM_LDA_PARAMS}",
         f"  VQC: Ry encoding + RealAmplitudes(reps={VQC_ANSATZ_REPS}), COBYLA(maxiter={VQC_MAXITER}),",
         f"       seeds {list(seeds)} (starting weights), scored with exact probabilities",
+        f"  QNG: same circuit and seeds, fidelity loss (1 - <psi|Pi_y|psi>), exact parameter-shift",
+        f"       gradients, Quantum Natural Gradient lr={QNG_LR}, reg=0.01, max {QNG_MAXITER} steps",
         "",
         "Notes:",
         "  - Each column trains on the other speakers and tests on that speaker only.",
@@ -251,10 +291,10 @@ def format_report(results, models, seeds, preset, n_features):
 
 
 def main():
-    all_models = ["SVM (all features)", "SVM (3 LDA inputs)", VQC]
+    all_models = ["SVM (all features)", "SVM (3 LDA inputs)", VQC, VQC_QNG]
     parser = argparse.ArgumentParser(description="Leave-one-speaker-out model comparison.")
     parser.add_argument("--preset", choices=sorted(PRESETS), default=DEFAULT_PRESET)
-    parser.add_argument("--skip-vqc", action="store_true", help="Skip the slow VQC (minutes per speaker).")
+    parser.add_argument("--skip-vqc", action="store_true", help="Skip the slow COBYLA VQC (minutes per speaker).")
     parser.add_argument(
         "--seeds", type=int, nargs="+", default=[0, 1, 2],
         help="VQC starting-weight seeds; the VQC is trained once per seed (default: 0 1 2).",
@@ -273,8 +313,8 @@ def main():
 
     # Every (speaker, model, seed) run is independent: run them in parallel,
     # slow VQC runs first so they start right away.
-    tasks = [(s, VQC, seed) for s in speakers for seed in args.seeds] if VQC in models else []
-    tasks += [(s, m, None) for s in speakers for m in models if m != VQC]
+    tasks = [(s, q, seed) for q in QUANTUM if q in models for s in speakers for seed in args.seeds]
+    tasks += [(s, m, None) for s in speakers for m in models if m not in QUANTUM]
     results = Parallel(n_jobs=min(len(tasks), os.cpu_count() or 1))(
         delayed(evaluate)(df, raw, names, s, m, seed) for s, m, seed in tasks
     )

@@ -2,34 +2,34 @@ Inputs: 3 LDA values from the reducer (segments3_deltas, speaker normalization: 
 SVM settings: {'kernel': 'rbf', 'gamma': 0.1, 'C': 10, 'class_weight': 'balanced'}
 
 SVM evaluation (test set)
-Accuracy         : 0.8200
-Precision (macro): 0.8186
-Recall (macro)   : 0.8250
-F1-score (macro) : 0.8110
+Accuracy         : 0.6991
+Precision (macro): 0.7062
+Recall (macro)   : 0.6914
+F1-score (macro) : 0.6964
 
 Classification report:
               precision    recall  f1-score   support
 
-         yes       0.94      0.80      0.86        20
-          no       0.67      1.00      0.80        10
-          go       0.78      0.70      0.74        10
-        stop       0.89      0.80      0.84        10
+         yes       0.67      0.78      0.72        36
+          no       0.68      0.68      0.68        25
+          go       0.74      0.65      0.69        26
+        stop       0.74      0.65      0.69        26
 
-    accuracy                           0.82        50
-   macro avg       0.82      0.82      0.81        50
-weighted avg       0.84      0.82      0.82        50
+    accuracy                           0.70       113
+   macro avg       0.71      0.69      0.70       113
+weighted avg       0.70      0.70      0.70       113
 
 Confusion matrix (rows = true, columns = predicted, order = ['yes', 'no', 'go', 'stop']):
-[[16  2  2  0]
- [ 0 10  0  0]
- [ 0  2  7  1]
- [ 1  1  0  8]]
+[[28  4  2  2]
+ [ 2 17  3  3]
+ [ 5  3 17  1]
+ [ 7  1  1 17]]
 
 Leave-one-speaker-out accuracy:
-  speaker_001 (202 recordings): 0.8267
-  speaker_002 ( 24 recordings): 0.8333
-  speaker_003 ( 25 recordings): 0.7600
-  speaker_004 ( 50 recordings): 0.8200
+  speaker_001 (202 recordings): 0.9208
+  speaker_002 ( 24 recordings): 0.7917
+  speaker_003 ( 25 recordings): 0.8800
+  speaker_004 (113 recordings): 0.6991
   speaker_005 ( 50 recordings): 0.5200
-  speaker_006 ( 50 recordings): 0.8000
-  Mean: 0.7600
+  speaker_006 ( 50 recordings): 0.7800
+  Mean: 0.7653

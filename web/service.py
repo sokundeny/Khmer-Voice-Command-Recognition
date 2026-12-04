@@ -54,7 +54,9 @@ from src.train_vqc import NOISE_RATES, TrainedVQC  # noqa: E402
 
 MODELS_DIR = PROJECT_ROOT / "models"
 SVM_PATH = MODELS_DIR / "svm_lda3.joblib"
-VQC_PATH = MODELS_DIR / "vqc_model_lda3.joblib"
+# Trained with fidelity loss + Quantum Natural Gradient:
+# uv run python -m src.train_vqc --optimizer qng --loss fidelity
+VQC_PATH = MODELS_DIR / "vqc_model_lda3_qng_fidelity.joblib"
 CACHE_PATH = MODELS_DIR / "web_feature_cache.joblib"
 COMPARISON_PATH = PROJECT_ROOT / "results" / "comparison.txt"
 
@@ -335,7 +337,9 @@ class DemoService:
                     "name": "Quantum VQC",
                     "inputs": self.vqc.n_qubits,
                     "detail": f"{self.vqc.n_qubits} qubits · RealAmplitudes"
-                              f" ×{self.vqc_saved['ansatz_reps']} · statevector",
+                              f" ×{self.vqc_saved['ansatz_reps']}"
+                              + (" · QNG + fidelity loss" if self.vqc_saved.get("loss") == "fidelity" else "")
+                              + " · statevector",
                 },
             },
             "noise": {

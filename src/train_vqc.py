@@ -36,6 +36,7 @@ if str(SRC_DIR) not in sys.path:
 
 from src.preprocess import LABELS  # noqa: E402
 from src.reduce import DEFAULT_COMPONENTS, DEFAULT_METHOD, METHODS, load_reduced_features  # noqa: E402
+from src import qng  # noqa: E402
 
 def output_paths(tag: str) -> tuple[Path, Path, Path, Path]:
     """Model, report, plot and QASM paths for one setup, e.g. tag = 'pca4'."""
@@ -263,7 +264,13 @@ def main() -> None:
     parser = argparse.ArgumentParser(description="Train VQC on reduced PCA features.")
     parser.add_argument("--components", type=int, default=DEFAULT_COMPONENTS, help="Number of reduced features / qubits")
     parser.add_argument("--method", choices=METHODS, default=DEFAULT_METHOD, help=f"Feature reduction used in src.reduce (default: {DEFAULT_METHOD})")
-    parser.add_argument("--maxiter", type=int, default=1000, help="COBYLA max iterations (default: 1000)")
+    parser.add_argument("--optimizer", choices=qng.OPTIMIZERS, default="cobyla",
+                        help="cobyla (default), qng (Quantum Natural Gradient) or gd (plain gradient descent)")
+    parser.add_argument("--loss", choices=qng.LOSSES, default="cross_entropy",
+                        help="cross_entropy (default) or fidelity (1 - fidelity with the true class subspace)")
+    parser.add_argument("--maxiter", type=int, default=None, help="Max iterations (default: 1000 for COBYLA, 200 for qng/gd)")
+    parser.add_argument("--lr", type=float, default=0.1, help="Learning rate for qng/gd (default: 0.1)")
+    parser.add_argument("--reg", type=float, default=0.01, help="QNG metric regularization (default: 0.01)")
     parser.add_argument("--fm-reps", type=int, default=1, help="ZZFeatureMap repetitions (default: 1)")
     parser.add_argument("--feature-map", choices=["ry", "z", "zz"], default="ry", help="Feature map type (default: ry)")
     parser.add_argument("--ansatz-reps", type=int, default=5, help="RealAmplitudes repetitions (default: 5)")
@@ -272,7 +279,15 @@ def main() -> None:
     args = parser.parse_args()
 
     X_train, X_test, y_train_str, y_test_str = load_reduced_features(n_components=args.components, method=args.method)
+    if args.maxiter is None:
+        args.maxiter = 1000 if args.optimizer == "cobyla" else 200
+    # The original setup (Qiskit VQC, COBYLA, cross-entropy) keeps its file
+    # names (the web demo serves it); other setups get a suffix, e.g.
+    # vqc_model_lda3_qng_fidelity.joblib.
+    use_qiskit_vqc = args.optimizer == "cobyla" and args.loss == "cross_entropy"
     tag = f"{args.method}{args.components}"
+    if not use_qiskit_vqc:
+        tag += f"_{args.optimizer}_{args.loss}"
     MODEL_PATH, REPORT_PATH, PLOT_PATH, QASM_PATH = output_paths(tag)
     labels = list(LABELS)
     label_to_idx = {lbl: idx for idx, lbl in enumerate(labels)}
@@ -291,35 +306,53 @@ def main() -> None:
     else:
         feature_map = zz_feature_map(feature_dimension=n_qubits, reps=args.fm_reps)
     ansatz = real_amplitudes(num_qubits=n_qubits, reps=args.ansatz_reps)
-    optimizer = COBYLA(maxiter=args.maxiter)
     # Fixed seed: the starting weights decide a lot (the same settings have
     # scored 0.70 to 0.80 on one speaker), so runs must be repeatable.
-    sampler = StatevectorSampler(seed=args.seed)
     initial_point = np.random.default_rng(args.seed).uniform(-np.pi, np.pi, ansatz.num_parameters)
-
     losses: list[float] = []
+    history = None
+    vqc = None
 
-    def callback(_weights, obj_val):
-        losses.append(float(obj_val))
-        if len(losses) % 25 == 0 or len(losses) == 1:
-            print(f"  Iter {len(losses):3d} | Loss: {obj_val:.4f}")
+    if use_qiskit_vqc:
+        optimizer_name = f"COBYLA(maxiter={args.maxiter})"
 
-    vqc = VQC(
-        feature_map=feature_map,
-        ansatz=ansatz,
-        optimizer=optimizer,
-        sampler=sampler,
-        interpret=lambda x: x % n_classes,
-        output_shape=n_classes,
-        callback=callback,
-        initial_point=initial_point,
-    )
+        def callback(_weights, obj_val):
+            losses.append(float(obj_val))
+            if len(losses) % 25 == 0 or len(losses) == 1:
+                print(f"  Iter {len(losses):3d} | Loss: {obj_val:.4f}")
 
-    print(f"\nTraining VQC ({n_qubits} qubits, maxiter={args.maxiter}, seed={args.seed})...")
-    vqc.fit(X_train, y_train)
+        vqc = VQC(
+            feature_map=feature_map,
+            ansatz=ansatz,
+            optimizer=COBYLA(maxiter=args.maxiter),
+            sampler=StatevectorSampler(seed=args.seed),
+            interpret=lambda x: x % n_classes,
+            output_shape=n_classes,
+            callback=callback,
+            initial_point=initial_point,
+        )
+        print(f"\nTraining VQC ({n_qubits} qubits, {optimizer_name}, cross_entropy loss, seed={args.seed})...")
+        vqc.fit(X_train, y_train)
+        weights = vqc.weights
+    else:
+        # Exact statevector training: fidelity or cross-entropy loss,
+        # parameter-shift gradients, QNG / GD / COBYLA (src/qng.py).
+        if args.optimizer == "qng":
+            optimizer_name = f"QNG(lr={args.lr}, reg={args.reg}, maxiter={args.maxiter})"
+        elif args.optimizer == "gd":
+            optimizer_name = f"GradientDescent(lr={args.lr}, maxiter={args.maxiter})"
+        else:
+            optimizer_name = f"COBYLA(maxiter={args.maxiter})"
+        print(f"\nTraining VQC ({n_qubits} qubits, {optimizer_name}, {args.loss} loss, seed={args.seed})...")
+        weights, history = qng.train(
+            feature_map, ansatz, X_train, y_train, n_classes,
+            loss=args.loss, optimizer=args.optimizer, lr=args.lr,
+            maxiter=args.maxiter, reg=args.reg, initial_point=initial_point,
+        )
+        losses = [h["loss"] for h in history]
 
     saved = {
-        "weights": vqc.weights,
+        "weights": np.asarray(weights),
         "labels": labels,
         "n_qubits": n_qubits,
         "feature_map": args.feature_map,
@@ -327,7 +360,10 @@ def main() -> None:
         "ansatz_reps": args.ansatz_reps,
         "method": args.method,
         "seed": args.seed,
+        "loss": args.loss,
+        "optimizer": optimizer_name,
         "loss_history": losses,
+        "history": history,
     }
     # Score with exact probabilities, as the web demo does. vqc.predict
     # samples 1024 shots, which adds noise to the "ideal" accuracy.
@@ -335,18 +371,22 @@ def main() -> None:
     train_acc = float(accuracy_score(y_train, trained.predict_proba(X_train).argmax(axis=1)))
     y_pred = trained.predict_proba(X_test).argmax(axis=1)
     test_acc = float(accuracy_score(y_test, y_pred))
-    sampled_acc = float(accuracy_score(y_test, vqc.predict(X_test)))
+    sampled_acc = float(accuracy_score(y_test, vqc.predict(X_test))) if vqc is not None else None
     prec, rec, f1, _ = precision_recall_fscore_support(y_test, y_pred, average="macro", zero_division=0)
     report = classification_report(y_test, y_pred, target_names=labels, zero_division=0)
     cm = confusion_matrix(y_test, y_pred)
 
     lines = [
-        f"Circuit: {args.feature_map.upper()}FeatureMap(reps={args.fm_reps}) + RealAmplitudes(reps={args.ansatz_reps}) + COBYLA(maxiter={args.maxiter}), seed {args.seed}",
+        f"Circuit: {args.feature_map.upper()}FeatureMap(reps={args.fm_reps}) + RealAmplitudes(reps={args.ansatz_reps}) + {optimizer_name}, seed {args.seed}",
+        f"Loss: {args.loss} | iterations: {len(losses)} | final training loss: {losses[-1]:.4f}",
         "",
         "VQC evaluation (test set; exact probabilities unless noted)",
         f"Train Accuracy   : {train_acc:.4f}",
         f"Accuracy         : {test_acc:.4f}",
-        f"Sampled Acc      : {sampled_acc:.4f}  (1024 shots, no noise)",
+    ]
+    if sampled_acc is not None:
+        lines.append(f"Sampled Acc      : {sampled_acc:.4f}  (1024 shots, no noise)")
+    lines += [
         f"Precision (macro): {prec:.4f}",
         f"Recall (macro)   : {rec:.4f}",
         f"F1-score (macro) : {f1:.4f}",
@@ -355,9 +395,10 @@ def main() -> None:
     if not args.no_noise:
         print("\nEvaluating under NISQ Noise (AerSimulator) + Readout Error Mitigation...")
         noise_model = build_noise_model(**NOISE_RATES)
-        noisy_acc, mit_acc = evaluate_noisy_and_mitigated(
-            vqc, X_test, y_test, n_qubits, n_classes, noise_model
-        )
+        runner = NoisyRunner(trained.circuit, trained.inputs, n_classes, noise_model)
+        noisy, mitigated = runner.predict_proba(X_test)
+        noisy_acc = accuracy_score(y_test, noisy.argmax(axis=1))
+        mit_acc = accuracy_score(y_test, mitigated.argmax(axis=1))
         lines.extend([
             f"Noisy Aer Acc    : {noisy_acc:.4f}",
             f"Mitigated Acc    : {mit_acc:.4f}",
@@ -383,9 +424,9 @@ def main() -> None:
     joblib.dump(saved, MODEL_PATH)
     print(f"Saved model to:  {MODEL_PATH}")
 
-    sample_bind = dict(zip(feature_map.parameters, X_test[0])) | dict(zip(ansatz.parameters, vqc.weights))
+    sample_bind = dict(zip(feature_map.parameters, X_test[0])) | dict(zip(ansatz.parameters, weights))
     bound_qc = transpile(
-        vqc.circuit.assign_parameters(sample_bind),
+        feature_map.compose(ansatz).assign_parameters(sample_bind),
         basis_gates=["h", "rx", "ry", "rz", "cx"],
         optimization_level=1,
     )
@@ -398,7 +439,7 @@ def main() -> None:
 
     fig, axes = plt.subplots(1, 2, figsize=(11, 4))
     axes[0].plot(losses)
-    axes[0].set_title(f"VQC Training Loss ({args.method.upper()}-{n_qubits})")
+    axes[0].set_title(f"VQC Training Loss ({args.method.upper()}-{n_qubits}, {args.optimizer.upper()}, {args.loss})")
     axes[0].set_xlabel("Iteration")
     axes[0].set_ylabel("Loss")
 

@@ -2,32 +2,43 @@ Leave-one-speaker-out comparison
 Features: segments3_deltas (156), per-speaker normalization, shrinkage LDA -> 3 inputs for the 3-input models
 
 Model                      speaker_001   speaker_002   speaker_003   speaker_004   speaker_005   speaker_006      Mean
-(test recordings)                  202            24            25            50            50            50
-SVM (all features)              0.9208        0.7917        0.7600        0.8200        0.5200        0.7600    0.7621
-SVM (3 LDA inputs)              0.8267        0.8333        0.7600        0.8200        0.5200        0.8000    0.7600
-VQC seed 0                      0.8762        0.7500        0.7200        0.8000        0.5400        0.7200    0.7344
-VQC seed 1                      0.8614        0.7500        0.7200        0.8400        0.5400        0.7000    0.7352
-VQC seed 2                      0.8812        0.7083        0.7600        0.8200        0.5200        0.7000    0.7316
-VQC mean of 3 seeds             0.8729        0.7361        0.7333        0.8200        0.5333        0.7067    0.7337
-  std over seeds                0.0084        0.0196        0.0189        0.0163        0.0094        0.0094    0.0016
+(test recordings)                  202            24            25           113            50            50
+SVM (all features)              0.9307        0.7500        0.8800        0.5929        0.5400        0.8000    0.7489
+SVM (3 LDA inputs)              0.9208        0.7917        0.8800        0.6991        0.5200        0.7800    0.7653
+VQC seed 0                      0.8812        0.7083        0.8000        0.6549        0.4800        0.7200    0.7074
+VQC seed 1                      0.8812        0.7500        0.8000        0.6814        0.4800        0.7400    0.7221
+VQC seed 2                      0.8465        0.7083        0.7200        0.6814        0.5000        0.7000    0.6927
+VQC mean of 3 seeds             0.8696        0.7222        0.7733        0.6726        0.4867        0.7200    0.7074
+  std over seeds                0.0163        0.0196        0.0377        0.0125        0.0094        0.0163    0.0120
+QNG seed 0                      0.8614        0.7917        0.8400        0.6726        0.5400        0.7400    0.7409
+QNG seed 1                      0.8465        0.7917        0.8000        0.6814        0.5000        0.7400    0.7266
+QNG seed 2                      0.8416        0.7917        0.8400        0.6637        0.5000        0.7200    0.7262
+QNG mean of 3 seeds             0.8498        0.7917        0.8267        0.6726        0.5133        0.7333    0.7312
+  std over seeds                0.0084        0.0000        0.0189        0.0072        0.0189        0.0094    0.0069
 
 Without calibration (test speaker normalized with the training speakers'
 average statistics, as for a new voice in the web demo):
 Model                      speaker_001   speaker_002   speaker_003   speaker_004   speaker_005   speaker_006      Mean
-(test recordings)                  202            24            25            50            50            50
-SVM (all features)              0.6733        0.5417        0.4800        0.2800        0.5200        0.6800    0.5292
-SVM (3 LDA inputs)              0.8267        0.7917        0.7200        0.6600        0.4600        0.6400    0.6831
-VQC seed 0                      0.8465        0.7917        0.5600        0.6600        0.4800        0.6000    0.6564
-VQC seed 1                      0.6535        0.7917        0.6000        0.7400        0.5200        0.5800    0.6475
-VQC seed 2                      0.9059        0.7500        0.6400        0.6800        0.5400        0.5800    0.6827
-VQC mean of 3 seeds             0.8020        0.7778        0.6000        0.6933        0.5133        0.5867    0.6622
-  std over seeds                0.1078        0.0196        0.0327        0.0340        0.0249        0.0094    0.0149
+(test recordings)                  202            24            25           113            50            50
+SVM (all features)              0.8168        0.6667        0.6800        0.3363        0.5400        0.8000    0.6400
+SVM (3 LDA inputs)              0.8663        0.8750        0.6800        0.5752        0.4600        0.7600    0.7028
+VQC seed 0                      0.9059        0.8333        0.6400        0.5487        0.4800        0.7600    0.6947
+VQC seed 1                      0.8861        0.8333        0.7600        0.6195        0.4200        0.7800    0.7165
+VQC seed 2                      0.8465        0.7500        0.8400        0.5664        0.4800        0.7400    0.7038
+VQC mean of 3 seeds             0.8795        0.8056        0.7467        0.5782        0.4600        0.7600    0.7050
+  std over seeds                0.0247        0.0393        0.0822        0.0301        0.0283        0.0163    0.0090
+QNG seed 0                      0.9406        0.7917        0.6800        0.5752        0.4400        0.7600    0.6979
+QNG seed 1                      0.9406        0.8333        0.6800        0.5575        0.4400        0.7600    0.7019
+QNG seed 2                      0.9208        0.7917        0.6800        0.5221        0.4200        0.7600    0.6824
+QNG mean of 3 seeds             0.9340        0.8056        0.6800        0.5516        0.4333        0.7600    0.6941
+  std over seeds                0.0093        0.0196        0.0000        0.0221        0.0094        0.0000    0.0084
 
 Time (mean over runs; simulated on CPU, runs in parallel):
 Model                      Train (s)    Inference (ms/recording)
-SVM (all features)               0.8                       0.028
-SVM (3 LDA inputs)               0.0                       0.021
-VQC (3 qubits)                 181.2                       0.471
+SVM (all features)               1.0                       0.032
+SVM (3 LDA inputs)               0.0                       0.016
+VQC (3 qubits)                 259.6                       0.599
+VQC QNG + fidelity              10.6                       0.694
   Inference time excludes audio loading and MFCC extraction (same for all models).
 
 Settings:
@@ -35,6 +46,8 @@ Settings:
   SVM (3 LDA inputs): SVC {'kernel': 'rbf', 'gamma': 0.1, 'C': 10, 'class_weight': 'balanced'}
   VQC: Ry encoding + RealAmplitudes(reps=5), COBYLA(maxiter=1000),
        seeds [0, 1, 2] (starting weights), scored with exact probabilities
+  QNG: same circuit and seeds, fidelity loss (1 - <psi|Pi_y|psi>), exact parameter-shift
+       gradients, Quantum Natural Gradient lr=0.1, reg=0.01, max 200 steps
 
 Notes:
   - Each column trains on the other speakers and tests on that speaker only.

@@ -332,6 +332,22 @@ Why the demo uses the LDA inputs: speaker normalization needs the speaker's own 
 uv run python -m src.train_vqc
 ```
 
+#### Fidelity loss + Quantum Natural Gradient
+
+`src/qng.py` trains the same circuit with a **fidelity-based loss** and the **Quantum Natural Gradient** (QNG):
+
+- **Fidelity loss:** `L = 1 - mean_n <psi(x_n)| Pi_y |psi(x_n)>`, the infidelity between the circuit's state and the subspace of the true class (bitstrings with index mod 4 = class, the same readout rule as the VQC).
+- **Gradient:** exact parameter-shift rule, `dF/dθk = [F(θ + π/2 ek) - F(θ - π/2 ek)] / 2`.
+- **QNG update:** `θ ← θ - lr (g + reg I)^-1 ∇L`, where `g = QFI / 4` is the Fubini-Study metric of the circuit state, averaged over the training inputs.
+
+```bash
+uv run python -m src.train_vqc --optimizer qng --loss fidelity     # -> models/vqc_model_lda3_qng_fidelity.joblib
+uv run python -m src.train_vqc --optimizer gd  --loss fidelity --lr 2.0   # plain gradient descent, for comparison
+uv run python -m src.qng                                            # check: metric vs Qiskit QFI, gradients vs finite differences
+```
+
+Other setups save under their own suffix, so `vqc_model_lda3.joblib` (COBYLA, cross-entropy; served by the web demo) is kept. Training simulates the circuit exactly (statevector), so a QNG run takes about 10 s instead of about 3 minutes for COBYLA.
+
 ### Comparing all models
 
 `src/compare.py` trains every model once per speaker, holding that speaker out, and writes `results/comparison.txt`. The `SVM (3 LDA inputs)` row gets exactly the same 3 inputs as the VQC.
