@@ -100,16 +100,18 @@
     const samples = await toMono16k(arrayBuffer);
     const duration = samples.length / SR;
     if (duration < 0.3) throw new Error(`That clip is only ${duration.toFixed(1)} s long. Say the word a little slower.`);
+    stopPlayback();
     if (state.clip?.url) URL.revokeObjectURL(state.clip.url);
     const wav = encodeWav(samples);
     state.clip = { wav, envelope: envelopeOf(samples), duration, url: URL.createObjectURL(wav), label };
     drawWave(state.clip.envelope);
-    $("#clip-meta").textContent = `${label} · ${duration.toFixed(2)} s`;
+    setMeta(`${label} · ${duration.toFixed(2)} s`);
     $("#clip").hidden = false;
     updatePredict();
   }
 
   function clearClip() {
+    stopPlayback();
     if (state.clip?.url) URL.revokeObjectURL(state.clip.url);
     state.clip = null;
     $("#clip").hidden = true;
@@ -125,11 +127,99 @@
       const bh = Math.max(1.5, v * (h - 2));
       const t = duration ? ((i + 0.5) / n) * duration : 0;
       const fill = speech ? (t >= speech.start_s && t <= speech.end_s ? "#ffffff" : "#4a4a4a") : "#b4b4b4";
-      svgEl("rect", { x: (i * step + (step - bw) / 2).toFixed(2), y: ((h - bh) / 2).toFixed(2), width: bw.toFixed(2), height: bh.toFixed(2), rx: 0.8, fill }, svg);
+      svgEl("rect", { x: (i * step + (step - bw) / 2).toFixed(2), y: ((h - bh) / 2).toFixed(2), width: bw.toFixed(2), height: bh.toFixed(2), rx: 0.8, fill, "data-base": fill }, svg);
+    });
+    // Redrawn mid-playback (a prediction arrived): repaint, keeping one timer loop.
+    if (!player.paused || player.currentTime > 0) { cancelAnimationFrame(frame); tick(); }
+  }
+
+  // ================= playback (like a voice message) =================
+  // One player for the current clip. While it plays, the bars it has passed
+  // turn white and the time counts up; clicking the wave jumps there.
+
+  const player = new Audio();
+  const PLAY_ICON = "M8 5.5v13l10.5-6.5z";
+  const PAUSE_ICON = "M7 5h3.5v14H7zM13.5 5H17v14h-3.5z";
+  let idleMeta = "";
+  let frame = 0;
+
+  function setMeta(text) {
+    idleMeta = text;
+    if (player.paused && !(player.currentTime > 0)) $("#clip-meta").textContent = text;
+  }
+
+  function paintProgress(p) {
+    const bars = $("#wave-svg").querySelectorAll("rect");
+    bars.forEach((bar, i) => {
+      const played = (i + 0.5) / bars.length <= p;
+      bar.setAttribute("fill", p <= 0 ? bar.dataset.base : played ? "#ffffff" : "#4a4a4a");
     });
   }
 
-  $("#play-btn").addEventListener("click", () => state.clip && new Audio(state.clip.url).play());
+  function showPlaying(on) {
+    const btn = $("#play-btn");
+    btn.classList.toggle("is-playing", on);
+    btn.setAttribute("aria-label", on ? "Pause the clip" : "Play the clip");
+    btn.querySelector("path").setAttribute("d", on ? PAUSE_ICON : PLAY_ICON);
+  }
+
+  function tick() {
+    const total = Number.isFinite(player.duration) ? player.duration : state.clip?.duration || 0;
+    const now = Math.min(player.currentTime, total);
+    paintProgress(total ? now / total : 0);
+    $("#clip-meta").textContent = `${now.toFixed(1)} / ${total.toFixed(1)} s`;
+    if (!player.paused) frame = requestAnimationFrame(tick);
+  }
+
+  function loadPlayer() {
+    if (player.dataset.url !== state.clip.url) {
+      player.src = state.clip.url;
+      player.dataset.url = state.clip.url;
+    }
+  }
+
+  function stopPlayback() {
+    cancelAnimationFrame(frame);
+    player.pause();
+    player.removeAttribute("src");
+    delete player.dataset.url;
+    player.load();
+    showPlaying(false);
+    paintProgress(0);
+    $("#clip-meta").textContent = idleMeta;
+  }
+
+  player.addEventListener("play", () => { showPlaying(true); cancelAnimationFrame(frame); frame = requestAnimationFrame(tick); });
+  player.addEventListener("pause", () => {
+    showPlaying(false);
+    cancelAnimationFrame(frame);
+    if (!player.ended && player.currentTime > 0) tick();   // paused midway: keep the position
+  });
+  player.addEventListener("ended", () => {
+    player.currentTime = 0;
+    paintProgress(0);
+    $("#clip-meta").textContent = idleMeta;
+  });
+
+  $("#play-btn").addEventListener("click", () => {
+    if (!state.clip) return;
+    if (!player.paused) { player.pause(); return; }
+    loadPlayer();
+    player.play().catch(() => {});
+  });
+
+  $("#wave-svg").addEventListener("click", (event) => {
+    if (!state.clip) return;
+    const box = event.currentTarget.getBoundingClientRect();
+    const p = Math.min(1, Math.max(0, (event.clientX - box.left) / box.width));
+    loadPlayer();
+    const seek = () => {
+      player.currentTime = p * (Number.isFinite(player.duration) ? player.duration : state.clip.duration);
+      player.play().catch(() => {});
+    };
+    if (player.readyState >= 1) seek();
+    else player.addEventListener("loadedmetadata", seek, { once: true });
+  });
 
   // ================= source switch =================
 
@@ -419,7 +509,7 @@
     $("#vqc-meta").textContent = `${models.vqc.detail} · ${data.vqc.inference_ms.toFixed(1)} ms. Its confidence is the measured probability.`;
 
     drawWave(data.envelope, data.speech, data.duration_s);
-    $("#clip-meta").textContent = `${state.clip.label} · word heard from ${data.speech.start_s.toFixed(2)} to ${data.speech.end_s.toFixed(2)} s`;
+    setMeta(`${state.clip.label} · word heard from ${data.speech.start_s.toFixed(2)} to ${data.speech.end_s.toFixed(2)} s`);
   }
 
   // ================= compare =================
@@ -494,8 +584,36 @@
     $("#about-voice").innerHTML =
       `<b>Voice adjustment.</b> Each speaker's clips are adjusted using that speaker's own average sound. Without that adjustment, accuracy on ${d.test_speaker} is ${pct(u.svm.accuracy)} for the classical model and ${pct(u.vqc.accuracy)} for the quantum one.`;
     renderNoiseCard();
+    renderSpeakers();
     $("#about-speed").innerHTML =
       `<b>Inputs and speed.</b> Both models read the same ${models.vqc.inputs} values, so neither gets more information: the classical one as numbers, the quantum one as ${models.vqc.inputs} qubit rotations. Both answer in about ${Math.max(c.svm.inference_ms, c.vqc.inference_ms).toFixed(1)} ms per clip, the quantum one on a simulator.`;
+  }
+
+  function renderSpeakers() {
+    const { all_speakers: a, dataset: d } = state.info;
+    if (!a) return;
+    const c = a.calibrated, u = a.uncalibrated;
+    const others = a.speakers.length - 1;
+    const runs = a.vqc_runs > 1 ? `mean of ${a.vqc_runs} runs` : "";
+    const held = a.speakers.indexOf(d.test_speaker);
+    const stale = held >= 0 && a.n_test[held] !== d.test_recordings
+      ? ` It was computed before the newest recordings were added (${d.test_speaker} had ${a.n_test[held]} clips then, ${d.test_recordings} now).` : "";
+    $("#speakers-runs").textContent = runs;
+    $("#speakers-lead").textContent =
+      `Each speaker is held out once: both models train on the other ${others} speakers and are tested on that one. `
+      + `This is the fairest overall score; the numbers above are for ${d.test_speaker} only.`
+      + (a.vqc_runs > 1 ? ` The quantum score is the mean of ${a.vqc_runs} training runs with different starting weights.` : "")
+      + stale;
+    const pair = (x, y) => `<td class="num${x > y ? " is-best" : ""}">${pct(x)}</td><td class="num${y > x ? " is-best" : ""}">${pct(y)}</td>`;
+    $("#speakers-body").replaceChildren(...a.speakers.map((s, i) => {
+      const tr = document.createElement("tr");
+      tr.innerHTML = `<td>${esc(s)}</td><td class="num">${a.n_test[i]}</td>`
+        + pair(c.svm.per_speaker[i], c.vqc.per_speaker[i]) + pair(u.svm.per_speaker[i], u.vqc.per_speaker[i]);
+      return tr;
+    }));
+    $("#speakers-mean").innerHTML = `<tr><td>Average</td><td class="num">${a.n_test.reduce((x, y) => x + y, 0)}</td>`
+      + pair(c.svm.mean, c.vqc.mean) + pair(u.svm.mean, u.vqc.mean) + `</tr>`;
+    $("#speakers-card").hidden = false;
   }
 
   function renderNoiseCard() {

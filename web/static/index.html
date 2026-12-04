@@ -145,11 +145,10 @@
               </article>
             </div>
 
-            <section class="noise" aria-labelledby="noise-title">
-              <div class="noise__head">
-                <h3 id="noise-title"><span class="dot dot--vqc" aria-hidden="true"></span>Quantum model on noisy hardware</h3>
+            <details class="details">
+              <summary><span class="summary__label"><span class="dot dot--vqc" aria-hidden="true"></span>Quantum model on noisy hardware</span></summary>
+              <section class="noise" aria-label="Quantum model on noisy hardware">
                 <p class="noise__sub" id="noise-sub"></p>
-              </div>
               <table class="noise__table">
                 <thead>
                   <tr>
@@ -163,7 +162,8 @@
                 <tfoot id="noise-answer"></tfoot>
               </table>
               <p class="noise__note">Noise pulls every word toward an equal 25%, so the answer gets less sure. Mitigation undoes only the measurement errors, not the gate errors.</p>
-            </section>
+              </section>
+            </details>
 
             <details class="details">
               <summary>How each model decided</summary>
@@ -238,6 +238,28 @@
             <tfoot id="recall-total"></tfoot>
           </table>
           <p class="table-note">Bold marks the model with more right answers for that word.</p>
+        </section>
+
+        <section class="panel speakers-card" id="speakers-card" aria-labelledby="speakers-title" hidden>
+          <h2 id="speakers-title">All speakers, each tested in turn</h2>
+          <p class="speakers-card__lead" id="speakers-lead"></p>
+          <div class="table-scroll">
+            <table class="table">
+              <thead>
+                <tr>
+                  <th scope="col">Test speaker</th>
+                  <th scope="col" class="num">Test clips</th>
+                  <th scope="col" class="num"><span class="dot dot--svm" aria-hidden="true"></span> Classical</th>
+                  <th scope="col" class="num"><span class="dot dot--vqc" aria-hidden="true"></span> Quantum<small id="speakers-runs"></small></th>
+                  <th scope="col" class="num">Classical<small>no voice adjustment</small></th>
+                  <th scope="col" class="num">Quantum<small>no voice adjustment</small></th>
+                </tr>
+              </thead>
+              <tbody id="speakers-body"></tbody>
+              <tfoot id="speakers-mean"></tfoot>
+            </table>
+          </div>
+          <p class="table-note">Bold marks the better model for that speaker. From results/comparison.txt (src.compare).</p>
         </section>
 
         <section class="panel noise-card" aria-labelledby="noise-card-title">

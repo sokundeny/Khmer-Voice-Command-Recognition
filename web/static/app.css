@@ -248,8 +248,10 @@ h2 { font-size: 17px; line-height: 24px; font-weight: 600; }
 }
 .clip__play:hover { background: #333; }
 .clip__play svg { width: 18px; height: 18px; fill: var(--text); margin-left: 2px; }
+.clip__play.is-playing svg { margin-left: 0; }
 .clip__body { flex: 1; min-width: 0; }
-.clip__wave { display: block; width: 100%; height: 40px; }
+.clip__wave { display: block; width: 100%; height: 40px; cursor: pointer; }
+.clip__wave rect { transition: fill .08s linear; }
 .clip__meta { color: var(--faint); font-size: 12px; line-height: 16px; margin-top: 4px; font-variant-numeric: tabular-nums; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 
 .primary {
@@ -329,7 +331,7 @@ h2 { font-size: 17px; line-height: 24px; font-weight: 600; }
 .answer[data-model="vqc"] .bar.is-top .bar__fill { background: var(--vqc); }
 
 /* Quantum model under noise (Try it) */
-.noise { background: var(--nested); border-radius: var(--radius-nested); padding: 16px 18px 14px; }
+.noise { background: var(--nested); border-radius: var(--radius-nested); padding: 14px 18px 14px; margin: 4px 0 12px; }
 .noise__head { display: flex; align-items: baseline; justify-content: space-between; gap: 4px 12px; flex-wrap: wrap; }
 .noise__head h3 { display: flex; align-items: center; gap: 8px; font-size: 14px; line-height: 20px; font-weight: 600; }
 .noise__sub { color: var(--faint); font-size: 12px; line-height: 17px; }
@@ -367,6 +369,7 @@ h2 { font-size: 17px; line-height: 24px; font-weight: 600; }
 }
 .details[open] summary::after { transform: rotate(-135deg) translateY(-1px); }
 .details summary:hover { color: var(--text); }
+.summary__label { display: flex; align-items: center; gap: 8px; }
 .details__grid { display: grid; grid-template-columns: 1fr 1fr; gap: 24px; padding: 8px 0 4px; }
 .details__title { display: flex; align-items: center; gap: 8px; font-size: 13px; font-weight: 600; margin-bottom: 10px; }
 .details__text { color: var(--muted); font-size: 13px; line-height: 19px; margin-top: 10px; }
@@ -405,6 +408,12 @@ h2 { font-size: 17px; line-height: 24px; font-weight: 600; }
 .table-card { grid-column: span 4; }
 .about { grid-column: 1 / -1; }
 .noise-card { grid-column: 1 / -1; }
+.speakers-card { grid-column: 1 / -1; }
+.speakers-card .table th { vertical-align: bottom; }
+.speakers-card .table th small { display: block; font-size: 11px; color: #6f6f6f; }
+.speakers-card .table th .dot { display: inline-block; vertical-align: middle; }
+.speakers-card__lead { color: var(--muted); font-size: 14px; line-height: 21px; margin-top: 6px; max-width: 820px; }
+.table-scroll { overflow-x: auto; }
 .noise-card h2 { display: flex; align-items: center; gap: 8px; }
 .noise-card .table th small { display: block; font-size: 11px; color: #6f6f6f; }
 .noise-card .table th { vertical-align: bottom; }

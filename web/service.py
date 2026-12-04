@@ -56,6 +56,7 @@ MODELS_DIR = PROJECT_ROOT / "models"
 SVM_PATH = MODELS_DIR / "svm_lda3.joblib"
 VQC_PATH = MODELS_DIR / "vqc_model_lda3.joblib"
 CACHE_PATH = MODELS_DIR / "web_feature_cache.joblib"
+COMPARISON_PATH = PROJECT_ROOT / "results" / "comparison.txt"
 
 KHMER = {"yes": "បាទ / ចាស", "no": "ទេ", "go": "ទៅ", "stop": "ឈប់"}
 ENVELOPE_POINTS = 160
@@ -77,6 +78,49 @@ def _has_speech(audio: np.ndarray) -> bool:
     db = 20 * np.log10(np.maximum(rms, 1e-10))
     loud, quiet = np.percentile(db, 95), np.percentile(db, 10)
     return loud >= MIN_SPEECH_LEVEL_DBFS and loud - quiet >= MIN_SPEECH_CONTRAST_DB
+
+
+def _read_comparison(path: Path = COMPARISON_PATH) -> dict | None:
+    """
+    Leave-one-speaker-out results written by src.compare, for the Compare
+    page: per held-out speaker, calibrated and uncalibrated, for the SVM on
+    the LDA inputs and the VQC. None if the file is missing or not in the
+    expected format; the page then leaves that section out.
+    """
+    try:
+        lines = path.read_text(encoding="utf-8").splitlines()
+        tables = []
+        i = 0
+        while i < len(lines):
+            if lines[i].startswith("Model ") and lines[i].rstrip().endswith("Mean"):
+                speakers = lines[i].split()[1:-1]
+                n_test = [int(x) for x in lines[i + 1].split()[-len(speakers):]]
+                rows, k = {}, len(speakers) + 1
+                i += 2
+                while i < len(lines) and lines[i].strip():
+                    tokens = lines[i].split()
+                    rows[" ".join(tokens[:-k])] = [float(x) for x in tokens[-k:]]
+                    i += 1
+                tables.append((speakers, n_test, rows))
+            i += 1
+        (speakers, n_test, calibrated), (_, _, uncalibrated) = tables[:2]
+
+        vqc = next((n for n in calibrated if n.startswith("VQC mean of")), None)             or next(n for n in calibrated if n.startswith("VQC"))
+        runs = int(vqc.split()[3]) if vqc.startswith("VQC mean of") else 1
+
+        def pick(rows: dict, name: str) -> dict:
+            *per_speaker, mean = rows[name]
+            return {"per_speaker": per_speaker, "mean": mean}
+
+        return {
+            "speakers": speakers,
+            "n_test": n_test,
+            "vqc_runs": runs,
+            "calibrated": {"svm": pick(calibrated, "SVM (3 LDA inputs)"), "vqc": pick(calibrated, vqc)},
+            "uncalibrated": {"svm": pick(uncalibrated, "SVM (3 LDA inputs)"), "vqc": pick(uncalibrated, vqc)},
+        }
+    except Exception:
+        return None
 
 
 def _softmax(values: np.ndarray) -> np.ndarray:
@@ -301,6 +345,7 @@ class DemoService:
                 "readout": NOISE_RATES["p_readout"],
             },
             "evaluation": self.evaluation,
+            "all_speakers": _read_comparison(),
             "samples": samples,
         }
 
