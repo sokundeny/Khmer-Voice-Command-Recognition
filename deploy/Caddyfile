@@ -1,12 +1,12 @@
 # Public entry point: Caddy forwards requests to the app on port 8000.
 #
-# With a domain name, Caddy gets and renews the HTTPS certificate itself and
+# For each domain name, Caddy gets and renews the HTTPS certificate itself and
 # redirects http:// to https://. HTTPS is required: browsers only allow the
 # microphone on secure pages. The domain's DNS A record must point at this
 # server, and ports 80 and 443 must be open.
 #
 # To serve on the bare IP over plain HTTP instead, replace the domain with :80.
-krs.muymethy.tech {
+krs.muymethy.tech, krs.fourpaid.app {
 	encode gzip
 	reverse_proxy 127.0.0.1:8000
 }
