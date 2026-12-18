@@ -1,28 +1,31 @@
 Circuit: RYFeatureMap(reps=1) + RealAmplitudes(reps=3) + COBYLA(maxiter=500)
 
 VQC evaluation (test set)
-Train Accuracy   : 0.6353
-Accuracy         : 0.4200
-Precision (macro): 0.3607
-Recall (macro)   : 0.5250
-F1-score (macro) : 0.4027
-Noisy Aer Acc    : 0.4400
-Mitigated Acc    : 0.4400
+Train Accuracy   : 0.7647
+Accuracy         : 0.3200
+Precision (macro): 0.2300
+Recall (macro)   : 0.2500
+F1-score (macro) : 0.2365
+Mean Confidence  : 0.4309
+Correct Conf     : 0.4240
+Noisy Aer Acc    : 0.3600
+Mitigated Acc    : 0.3400
+Train Time (s)   : 329.8
 
 Classification report:
               precision    recall  f1-score   support
 
-         yes       0.00      0.00      0.00        20
-          no       0.78      0.70      0.74        10
-          go       0.31      0.40      0.35        10
-        stop       0.36      1.00      0.53        10
+         yes       0.46      0.60      0.52        20
+          no       0.38      0.30      0.33        10
+          go       0.00      0.00      0.00        10
+        stop       0.08      0.10      0.09        10
 
-    accuracy                           0.42        50
-   macro avg       0.36      0.53      0.40        50
-weighted avg       0.29      0.42      0.32        50
+    accuracy                           0.32        50
+   macro avg       0.23      0.25      0.24        50
+weighted avg       0.28      0.32      0.29        50
 
 Confusion matrix (rows = true, columns = predicted, order = ['yes', 'no', 'go', 'stop']):
-[[ 0  2  6 12]
- [ 0  7  3  0]
- [ 0  0  4  6]
- [ 0  0  0 10]]
+[[12  2  3  3]
+ [ 3  3  1  3]
+ [ 5  0  0  5]
+ [ 6  3  0  1]]
